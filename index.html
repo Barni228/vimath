@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Math Notes</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232f5bd3'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='white' font-family='serif'>∑</text></svg>" />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar" aria-label="Notes">
+        <div class="sidebar-head">
+          <span class="brand">Math Notes</span>
+          <button id="new-note" class="primary">New note</button>
+        </div>
+        <ul id="note-list"></ul>
+        <div class="sidebar-foot">
+          <button id="open-file">Open file…</button>
+          <input id="file-input" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple hidden />
+        </div>
+      </aside>
+      <div id="scrim" hidden></div>
+      <main>
+        <header id="toolbar">
+          <button id="toggle-sidebar" class="icon" aria-label="Show notes" title="Notes">☰</button>
+          <span id="note-title"></span>
+          <span class="spacer"></span>
+          <button id="add-inline" class="icon math-button" title="Formula ($)" aria-label="Insert formula">𝑥²</button>
+          <button id="add-display" class="icon math-button" title="Formula on its own line ($$)" aria-label="Insert formula on its own line">∫</button>
+          <button id="toggle-source" class="icon" title="Show the source: Markdown and LaTeX (⌘E)" aria-label="Show the source" aria-pressed="false">&lt;/&gt;</button>
+          <button id="download" title="Download as a Markdown file">Download</button>
+          <button id="delete-note" title="Delete this note">Delete</button>
+          <button id="show-help" class="icon" title="Shortcuts" aria-label="Shortcuts">?</button>
+          <button id="show-settings" class="icon" title="Settings" aria-label="Settings">⚙</button>
+        </header>
+        <div id="editor"></div>
+      </main>
+    </div>
+
+    <dialog id="help">
+      <div class="dialog-head">
+        <h2>Shortcuts</h2>
+        <button class="icon close-dialog" aria-label="Close">✕</button>
+      </div>
+      <h3>In the note</h3>
+      <dl class="keys">
+        <dt><kbd>$</kbd></dt><dd>Start a formula. Inside one, <kbd>$</kbd> finishes it.</dd>
+        <dt><kbd>$</kbd> <kbd>$</kbd></dt><dd>Formula on its own line</dd>
+        <dt><kbd>Enter</kbd></dt><dd>In a formula on its own line, a new line of math; on an empty line, back to the text. In other formulas, back to the text.</dd>
+        <dt><kbd>Esc</kbd> or <kbd>Shift</kbd> <kbd>Enter</kbd></dt><dd>Leave the formula</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move into and out of formulas</dd>
+        <dt><kbd>Tab</kbd></dt><dd>Next empty box in a formula</dd>
+        <dt><kbd>Backspace</kbd></dt><dd>Next to a formula, edits it. In an empty one, deletes it.</dd>
+        <dt><kbd>⌘</kbd> <kbd>Backspace</kbd></dt><dd>In a formula, deletes back to the start of the line of math; on an empty line, removes it</dd>
+        <dt><kbd>⌘</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>In a formula, start or end of the line of math</dd>
+        <dt><kbd>\</kbd> <kbd>$</kbd></dt><dd>A dollar sign</dd>
+        <dt><kbd>Ctrl/⌘</kbd> <kbd>M</kbd></dt><dd>Formula (around the selection, if any)</dd>
+        <dt><kbd>Ctrl/⌘</kbd> <kbd>E</kbd></dt><dd>Show the note's source (Markdown and LaTeX), or its formulas again</dd>
+        <dt><kbd>#</kbd> <kbd>Space</kbd></dt><dd>Heading; <code>- </code> starts a list, <code>**bold**</code>, <code>*italic*</code></dd>
+      </dl>
+      <h3>Inside a formula</h3>
+      <p class="hint">Type these and they turn into math as you type. Type <kbd>\</kbd> and a name for any other LaTeX command.</p>
+      <table id="shortcut-table"></table>
+    </dialog>
+
+    <dialog id="settings">
+      <div class="dialog-head">
+        <h2>Settings</h2>
+        <button class="icon close-dialog" aria-label="Close">✕</button>
+      </div>
+      <label class="setting">
+        <span class="setting-name">Text size</span>
+        <input id="font-size" type="range" step="1" />
+        <output id="font-size-value" for="font-size"></output>
+      </label>
+      <label class="setting">
+        <input id="align-equals" type="checkbox" />
+        <span>
+          <span class="setting-name">Line up formula lines at =</span>
+          <span class="setting-hint">In a formula of several lines, each line's first =, &lt; or ≤ sits under the one above.</span>
+        </span>
+      </label>
+      <label class="setting">
+        <input id="full-size-fractions" type="checkbox" />
+        <span>
+          <span class="setting-name">Full-size fractions</span>
+          <span class="setting-hint">Numbers in a fraction are as big as the rest of the formula, also in formulas within text and in fractions within fractions.</span>
+        </span>
+      </label>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

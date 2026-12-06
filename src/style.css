@@ -1,0 +1,409 @@
+:root {
+  --sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --bg: #ffffff;
+  --panel: #f6f6f3;
+  --text: #1d1d1f;
+  --muted: #6b6b70;
+  --faint: #b4b4b8;
+  --border: #e4e4e0;
+  --accent: #2f5bd3;
+  --accent-text: #ffffff;
+  --hover: rgba(47, 91, 211, 0.08);
+  --editing: rgba(47, 91, 211, 0.07);
+  --editing-ring: rgba(47, 91, 211, 0.35);
+  --selection: rgba(47, 91, 211, 0.22);
+  --selection-unfocused: rgba(0, 0, 0, 0.09);
+  --source-math: #9b3b8c;
+  --keyboard-height: 0px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1b1d;
+    --panel: #232326;
+    --text: #e8e8ea;
+    --muted: #9a9aa2;
+    --faint: #5c5c63;
+    --border: #333338;
+    --accent: #7c9cff;
+    --accent-text: #10131c;
+    --hover: rgba(124, 156, 255, 0.1);
+    --editing: rgba(124, 156, 255, 0.09);
+    --editing-ring: rgba(124, 156, 255, 0.4);
+    --selection: rgba(124, 156, 255, 0.28);
+    --selection-unfocused: rgba(255, 255, 255, 0.12);
+    --source-math: #e08fd2;
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+button {
+  font: inherit;
+  font-size: 0.875rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: var(--hover);
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+button.icon.on {
+  background: var(--selection);
+}
+button.icon {
+  border-color: transparent;
+  min-width: 2.1rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 1rem;
+}
+#show-settings {
+  font-size: 1.2rem;
+}
+.math-button {
+  font-family: 'KaTeX_Main', 'Times New Roman', serif;
+  font-size: 1.1rem !important;
+}
+
+#app {
+  display: flex;
+  height: 100%;
+}
+
+/* Note list */
+#sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.85rem 0.85rem 0.6rem;
+}
+.brand {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+#note-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  overflow-y: auto;
+  flex: 1;
+}
+#note-list li {
+  padding: 0.5rem 0.6rem;
+  border-radius: 7px;
+  cursor: pointer;
+}
+#note-list li:hover {
+  background: var(--hover);
+}
+#note-list li.current {
+  background: var(--selection);
+}
+#note-list .title {
+  display: block;
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#note-list .date {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 0.1rem;
+}
+.sidebar-foot {
+  padding: 0.6rem 0.85rem 0.85rem;
+  border-top: 1px solid var(--border);
+}
+.sidebar-foot button {
+  width: 100%;
+}
+
+main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+#toolbar .spacer {
+  flex: 1;
+}
+#note-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#toggle-sidebar {
+  display: none;
+}
+
+#editor {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Small screens: the note list slides over the note */
+@media (max-width: 760px) {
+  #sidebar {
+    position: fixed;
+    z-index: 20;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(80vw, 300px);
+    transform: translateX(-100%);
+    transition: transform 0.18s ease;
+  }
+  #app.sidebar-open #sidebar {
+    transform: none;
+  }
+  #scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: rgba(0, 0, 0, 0.3);
+  }
+  #toggle-sidebar {
+    display: inline-block;
+  }
+  #download,
+  #delete-note,
+  #toggle-source {
+    display: none;
+  }
+  #app.sidebar-open #download,
+  #app.sidebar-open #delete-note,
+  #app.sidebar-open #toggle-source {
+    display: inline-block;
+  }
+  #toolbar {
+    padding: 0.4rem 0.5rem;
+  }
+}
+
+/* Formulas */
+.cm-math {
+  cursor: pointer;
+  border-radius: 5px;
+}
+.cm-math-inline {
+  display: inline-block;
+  padding: 0 2px;
+}
+.cm-math-display {
+  display: block;
+  text-align: center;
+  padding: 0.4em 0;
+  overflow-x: auto;
+}
+.cm-math:hover {
+  background: var(--hover);
+}
+.cm-math.cm-math-editing {
+  position: relative;
+  cursor: text;
+  background: var(--editing);
+  box-shadow: 0 0 0 1px var(--editing-ring);
+}
+/* A selection in a formula: one box per line, behind the formula */
+.cm-math-selection {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cm-math-selection > span {
+  position: absolute;
+  background: var(--selection);
+  border-radius: 3px;
+}
+.cm-math-empty {
+  display: inline-block;
+  width: 0.8em;
+  height: 1em;
+  vertical-align: -0.15em;
+  border: 1px dashed var(--faint);
+  border-radius: 2px;
+}
+
+math-field {
+  display: inline-block;
+  font-size: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-width: 1em;
+  vertical-align: baseline;
+  outline: none;
+  --caret-color: var(--accent);
+  /* The selection is drawn behind the formula instead (.cm-math-selection). */
+  --selection-background-color: transparent;
+  --selection-color: var(--text);
+  position: relative;
+  --contains-highlight-background-color: var(--hover);
+  --placeholder-color: var(--muted);
+  --primary-color: var(--accent);
+}
+math-field:focus,
+math-field:focus-within {
+  outline: none;
+}
+/* The math keyboard opens by itself on touch screens; no buttons needed. */
+math-field::part(menu-toggle),
+math-field::part(virtual-keyboard-toggle) {
+  display: none;
+}
+
+/* Dialogs: shortcuts and settings */
+dialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 3rem);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.4rem 1.4rem;
+  background: var(--bg);
+  color: var(--text);
+}
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dialog-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+dialog h3 {
+  font-size: 0.95rem;
+  margin: 1.2rem 0 0.5rem;
+}
+.hint {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin: 0 0 0.6rem;
+}
+kbd,
+dialog code {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.05rem 0.3rem;
+  background: var(--panel);
+}
+.keys {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+.keys dt {
+  white-space: nowrap;
+}
+.keys dd {
+  margin: 0;
+}
+#shortcut-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.9rem;
+}
+#shortcut-table td {
+  padding: 0.3rem 0.5rem;
+  border-top: 1px solid var(--border);
+  vertical-align: middle;
+}
+#shortcut-table td:first-child {
+  white-space: nowrap;
+  width: 1%;
+}
+#shortcut-table td.note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+#settings {
+  width: min(28rem, calc(100vw - 2rem));
+}
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.1rem;
+  cursor: pointer;
+}
+.setting input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.setting input[type='checkbox'] {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  accent-color: var(--accent);
+}
+.setting-name {
+  font-size: 0.95rem;
+}
+.setting-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 0.2rem;
+}
+#font-size-value {
+  min-width: 3.2rem;
+  text-align: right;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
