@@ -41,12 +41,12 @@ in the repository.
   Clicking one, or moving the cursor into it, opens a formula editor. Every
   change is written straight back into the text as LaTeX.
 
-| File | What it does |
-| --- | --- |
-| `src/editor/markdown-math.ts` | Markdown syntax for `$...$` and `$$...$$` |
-| `src/editor/math-ranges.ts` | Finds the formulas in a note |
-| `src/editor/math-widgets.ts` | Typeset formulas, editing them, moving in and out |
-| `src/math/mathfield.ts` | Formula editor setup and typesetting |
-| `src/math/shortcuts.ts` | What typing `sqrt`, `inf`, `lim`… turns into |
-| `src/math/latex.ts` | Tidies the formula editor's LaTeX before saving |
-| `src/notes/store.ts` | Saving notes in the browser |
+| File                          | What it does                                      |
+| ----------------------------- | ------------------------------------------------- |
+| `src/editor/markdown-math.ts` | Markdown syntax for `$...$` and `$$...$$`         |
+| `src/editor/math-ranges.ts`   | Finds the formulas in a note                      |
+| `src/editor/math-widgets.ts`  | Typeset formulas, editing them, moving in and out |
+| `src/math/mathfield.ts`       | Formula editor setup and typesetting              |
+| `src/math/shortcuts.ts`       | What typing `sqrt`, `inf`, `lim`… turns into      |
+| `src/math/latex.ts`           | Tidies the formula editor's LaTeX before saving   |
+| `src/notes/store.ts`          | Saving notes in the browser                       |

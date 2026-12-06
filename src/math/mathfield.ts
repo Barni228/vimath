@@ -84,18 +84,28 @@ function typeTextToWrite(mf: MathfieldElement): void {
  * `2^10`: it goes into the exponent too, which then stays open.
  */
 function keepDigitsInExponent(mf: MathfieldElement): void {
-  let previous = '';
+  let previousDigit = '';
+  let previousValue = mf.getValue();
   mf.addEventListener('input', (event) => {
     const { inputType, data } = event as InputEvent;
     const digit = inputType === 'insertText' && data && /^\d$/.test(data) ? data : '';
-    const before = previous;
-    previous = digit;
-    if (!digit || !before || mf.mode !== 'math' || mf.position !== mf.lastOffset) return;
-    if (!new RegExp(`\\^\\{?${before}\\}?${digit}$`).test(mf.getValue('latex'))) return;
-    mf.executeCommand('deleteBackward');
-    mf.executeCommand('moveToPreviousChar');
-    mf.insert(digit);
-    previous = '';
+    const before = previousDigit;
+    const beforeValue = previousValue;
+    previousDigit = digit;
+    previousValue = mf.getValue();
+    if (!digit || !before || mf.mode !== 'math') return;
+    // Did this digit land right after an exponent that is just the digit
+    // before it? Then that digit closed the exponent, and this one belongs in it.
+    for (const match of beforeValue.matchAll(new RegExp(`\\^(?:${before}|\\{${before}\\})`, 'g'))) {
+      const end = match.index + match[0].length;
+      if (beforeValue.slice(0, end) + digit + beforeValue.slice(end) !== previousValue) continue;
+      mf.executeCommand('deleteBackward');
+      mf.executeCommand('moveToPreviousChar');
+      mf.insert(digit);
+      previousDigit = '';
+      previousValue = mf.getValue();
+      return;
+    }
   });
 }
 

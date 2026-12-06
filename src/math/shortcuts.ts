@@ -48,6 +48,8 @@ const OVERRIDES: Record<string, Shortcut | null> = {
   hat: '\\hat{#?}',
   bar: '\\overline{#?}',
   tilde: '\\tilde{#?}',
+  // The bar for evaluating between limits, as after an integral: F(x)|₁²
+  eval: '\\Big|_{#?}^{#?}',
   binom: '\\binom{#?}{#?}',
   choose: '\\binom{#?}{#?}',
   empty: '\\emptyset',
@@ -92,6 +94,7 @@ export const SHORTCUT_HELP: { typed: string; latex: string; note?: string }[] = 
   { typed: 'sum', latex: '\\sum_{i=1}^{n}' },
   { typed: 'int', latex: '\\int f(x)\\,dx' },
   { typed: 'defint', latex: '\\int_a^b' },
+  { typed: 'eval', latex: 'x^2\\Big|_1^2', note: 'evaluate from 1 to 2: Tab goes to the top limit' },
   { typed: 'partial', latex: '\\partial' },
   { typed: 'grad', latex: '\\nabla' },
   { typed: '->', latex: '\\to' },
