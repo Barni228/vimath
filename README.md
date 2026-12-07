@@ -75,8 +75,13 @@ opens them.
 npm install
 npm run dev      # http://localhost:5173
 npm test         # unit tests
+npm run test:e2e # end-to-end tests: the app in Chrome, typed at key by key
 npm run build    # static site in dist/
 ```
+
+The end-to-end tests (in `e2e/`) use the Chrome installed on the machine and
+start the dev server themselves. `.github/workflows/test.yml` runs every test
+on each push and pull request.
 
 ## Publishing on GitHub Pages
 
