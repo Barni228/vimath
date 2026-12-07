@@ -76,16 +76,34 @@ interface OnScreenKeys {
   flushInlineShortcutBuffer(options?: { defer?: boolean }): void;
 }
 
-/** The command a message from the on-screen keyboard runs, such as `typedText` or `commit`. */
-function onScreenKeyboardCommand(event: Event): unknown {
+/**
+ * The command a message from the on-screen keyboard runs, as an array such
+ * as `['typedText', 'x', {…}]` or `['commit']`, or undefined for any other
+ * event. An array the message holds is returned as it is: changing it
+ * changes what is run.
+ */
+function onScreenKeyboardCommand(event: Event): unknown[] | undefined {
   if (!(event instanceof MessageEvent)) return undefined;
   const data: unknown = event.data;
   if (typeof data !== 'object' || data === null) return undefined;
   const { type, action, command } = data as Record<string, unknown>;
   if (type !== 'mathlive#virtual-keyboard-message' || action !== 'execute-command') return undefined;
-  const [selector, ...args] = Array.isArray(command) ? command : [command];
+  const parts = Array.isArray(command) ? command : [command];
   // A key's command with a click and a sound: `['performWithFeedback', 'commit']`.
-  return selector === 'performWithFeedback' ? (Array.isArray(args[0]) ? args[0][0] : args[0]) : selector;
+  if (parts[0] !== 'performWithFeedback') return parts;
+  return Array.isArray(parts[1]) ? parts[1] : [parts[1]];
+}
+
+// Commands only the formula editor knows, which some of its on-screen keys
+// insert (its keys for e and i), as other apps write them.
+const EDITOR_ONLY: Record<string, string> = {
+  '\\exponentialE': 'e',
+  '\\imaginaryI': 'i',
+  '\\doubleprime': '\\prime\\prime',
+};
+
+function withoutEditorOnlyCommands(latex: string): string {
+  return latex.replace(/\\(?:exponentialE|imaginaryI|doubleprime)(?![a-zA-Z])/g, (command) => EDITOR_ONLY[command]);
 }
 
 /**
@@ -99,6 +117,9 @@ function onScreenKeyboardCommand(event: Event): unknown {
  *   last key, as a physical keyboard's does.
  * - Enter is pressed as Enter is, for the note to handle: a new line of math,
  *   or back to the text. Only if nothing does is it the formula editor's own.
+ * - The keys for e and i put the letters, as typing them does, rather than
+ *   commands only the formula editor knows (`\exponentialE`): an exponent
+ *   then goes on them as on any letter, and other apps can read the note.
  */
 function onScreenKeysAsPhysical(mf: MathfieldElement): void {
   const inner = internalsOf(mf) as Partial<OnScreenKeys> | undefined;
@@ -114,12 +135,14 @@ function onScreenKeysAsPhysical(mf: MathfieldElement): void {
   // An event listener object's method is looked up at each event.
   keys.handleEvent = (event) => {
     const command = onScreenKeyboardCommand(event);
-    if (command === 'commit') {
+    const name = command?.[0];
+    if (name === 'insert' && typeof command?.[1] === 'string') command[1] = withoutEditorOnlyCommands(command[1]);
+    if (name === 'commit') {
       const enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, composed: true, cancelable: true });
       if (!mf.dispatchEvent(enter)) return undefined;
     }
-    if (command === 'deleteBackward') keys.inlineShortcutBuffer.pop();
-    if (command !== 'typedText') return handleEvent.call(keys, event);
+    if (name === 'deleteBackward') keys.inlineShortcutBuffer.pop();
+    if (name !== 'typedText') return handleEvent.call(keys, event);
     // The keys typed so far once the key is typed, before the command
     // forgets them, last of all.
     let typed: unknown[] | undefined;

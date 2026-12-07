@@ -40,21 +40,53 @@ async function tapKeys(page: Page, ...keys: string[]): Promise<void> {
 
 const keyboardShown = (page: Page) => page.evaluate(() => window.mathVirtualKeyboard.visible);
 
-/** Waits for the on-screen keyboard to be in place: it slides up from below, to the window's bottom. */
+/**
+ * Waits for the on-screen keyboard to be in place: it slides up from below to
+ * the window's bottom, and stays there a moment (a tap before that is lost).
+ */
 async function keyboardInPlace(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     const keyboard = document.querySelector('.MLK__layer.is-visible')?.getBoundingClientRect();
-    // Give or take a pixel or two.
-    return !!keyboard && keyboard.height > 0 && keyboard.bottom <= window.innerHeight + 4;
+    const seen = window as Window & { keyboardTop?: number; keyboardSince?: number };
+    // At the bottom, give or take a pixel or two.
+    if (!keyboard || keyboard.height === 0 || keyboard.bottom > window.innerHeight + 4) {
+      seen.keyboardTop = undefined;
+      return false;
+    }
+    if (seen.keyboardTop !== keyboard.top) {
+      seen.keyboardTop = keyboard.top;
+      seen.keyboardSince = performance.now();
+      return false;
+    }
+    return performance.now() - (seen.keyboardSince ?? 0) > 400;
   });
 }
 
-/** Starts a formula with the toolbar's button, as on an iPad, and goes to the keyboard's letters. */
-async function startFormula(page: Page, button: '#add-inline' | '#add-display', note = 'ab\n'): Promise<void> {
+/** Taps the key of the on-screen keyboard's visible layer that inserts `latex`. */
+async function tapKeyFor(page: Page, latex: string): Promise<void> {
+  const point = await page.evaluate((latex) => {
+    // What each key does, by the id of its element.
+    const keys = (window.mathVirtualKeyboard as unknown as { keycapRegistry: Record<string, { latex?: string }> }).keycapRegistry;
+    const found = [...document.querySelectorAll('.MLK__layer.is-visible [id]')].find((element) => keys[element.id]?.latex === latex);
+    const box = found?.getBoundingClientRect();
+    return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }, latex);
+  if (!point) throw new Error(`No key for ${latex} on the on-screen keyboard`);
+  await page.touchscreen.tap(point.x, point.y);
+  await page.waitForTimeout(50);
+}
+
+/** Starts a formula with the toolbar's button, as on an iPad, the keyboard showing its numbers. */
+async function openOnScreen(page: Page, button: '#add-inline' | '#add-display', note = 'ab\n'): Promise<void> {
   await openNote(page, note, {});
   await page.tap(button);
   await page.locator('math-field').waitFor();
   await keyboardInPlace(page);
+}
+
+/** As `openOnScreen`, then to the keyboard's letters. */
+async function startFormula(page: Page, button: '#add-inline' | '#add-display', note = 'ab\n'): Promise<void> {
+  await openOnScreen(page, button, note);
   await tap(page, 'abc');
   await expect(page.locator('.MLK__layer.is-visible .MLK__keycap', { hasText: 'qQ' })).toBeVisible();
 }
@@ -128,4 +160,27 @@ test('the keyboard stays from one formula to the next', async ({ page }) => {
     expect(await keyboardShown(page)).toBe(true);
     await page.waitForTimeout(50);
   }
+});
+
+test.describe('the keys for e and i put letters, which exponents go on', () => {
+  // [the key's LaTeX, then the exponent key's, the formula after]
+  for (const [key, exponent, after] of [
+    ['\\exponentialE', '#@^2}', 'e^2'],
+    ['\\imaginaryI', '#@^2}', 'i^2'],
+    ['\\exponentialE', '#@^{#0}}', 'e^{\\placeholder{}}'],
+  ] as const) {
+    test(`${key} then ${exponent}`, async ({ page }) => {
+      await openOnScreen(page, '#add-inline');
+      await tapKeyFor(page, key);
+      await tapKeyFor(page, exponent);
+      await expect.poll(() => value(page)).toBe(after);
+    });
+  }
+
+  test('and the note has the letter', async ({ page }) => {
+    await openOnScreen(page, '#add-inline');
+    await tapKeyFor(page, '\\exponentialE');
+    await tapKeyFor(page, '#@^2}');
+    await expectNote(page, '$e^2$ab\n');
+  });
 });
