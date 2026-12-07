@@ -3,6 +3,7 @@ import { MathfieldElement, convertLatexToMarkup } from 'mathlive';
 import type { InlineShortcutDefinitions } from 'mathlive';
 import { getSettings } from '../settings';
 import { fullSizeFractions, gatheredAsAligned, joinLinedUpLines, tidyLatex, toEditorLatex } from './latex';
+import { internalsOf, override } from './internals';
 import { withNoteShortcuts } from './shortcuts';
 
 // The fonts come from mathlive/static.css, bundled with the app, so the
@@ -62,7 +63,77 @@ export function mountMathfield(parent: HTMLElement, display: boolean, latex: str
 
   typeTextToWrite(mf);
   keepDigitsInExponent(mf);
+  onScreenKeysAsPhysical(mf);
   return mf;
+}
+
+/** What of the formula editor's insides its on-screen keyboard's keys need. */
+interface OnScreenKeys {
+  /** Handles events, among them the on-screen keyboard's messages, each a command to run. */
+  handleEvent(event: Event): unknown;
+  /** The keys typed lately, which a shortcut such as `lim` is matched against. */
+  inlineShortcutBuffer: unknown[];
+  flushInlineShortcutBuffer(options?: { defer?: boolean }): void;
+}
+
+/** The command a message from the on-screen keyboard runs, such as `typedText` or `commit`. */
+function onScreenKeyboardCommand(event: Event): unknown {
+  if (!(event instanceof MessageEvent)) return undefined;
+  const data: unknown = event.data;
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { type, action, command } = data as Record<string, unknown>;
+  if (type !== 'mathlive#virtual-keyboard-message' || action !== 'execute-command') return undefined;
+  const [selector, ...args] = Array.isArray(command) ? command : [command];
+  // A key's command with a click and a sound: `['performWithFeedback', 'commit']`.
+  return selector === 'performWithFeedback' ? (Array.isArray(args[0]) ? args[0][0] : args[0]) : selector;
+}
+
+/**
+ * The on-screen math keyboard (as on an iPad) works as a physical one does.
+ * The formula editor runs each of its keys as a command, not as a key
+ * pressed, so:
+ *
+ * - Shortcuts such as `lim` and `sin` work. After any command the formula
+ *   editor forgets the keys typed lately, which shortcuts are matched
+ *   against: here what a key typed is kept, and Backspace takes back the
+ *   last key, as a physical keyboard's does.
+ * - Enter is pressed as Enter is, for the note to handle: a new line of math,
+ *   or back to the text. Only if nothing does is it the formula editor's own.
+ */
+function onScreenKeysAsPhysical(mf: MathfieldElement): void {
+  const inner = internalsOf(mf) as Partial<OnScreenKeys> | undefined;
+  if (
+    typeof inner?.handleEvent !== 'function' ||
+    typeof inner.flushInlineShortcutBuffer !== 'function' ||
+    !Array.isArray(inner.inlineShortcutBuffer)
+  ) {
+    return;
+  }
+  const keys = inner as OnScreenKeys;
+  const { handleEvent, flushInlineShortcutBuffer: flush } = keys;
+  // An event listener object's method is looked up at each event.
+  keys.handleEvent = (event) => {
+    const command = onScreenKeyboardCommand(event);
+    if (command === 'commit') {
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, composed: true, cancelable: true });
+      if (!mf.dispatchEvent(enter)) return undefined;
+    }
+    if (command === 'deleteBackward') keys.inlineShortcutBuffer.pop();
+    if (command !== 'typedText') return handleEvent.call(keys, event);
+    // The keys typed so far once the key is typed, before the command
+    // forgets them, last of all.
+    let typed: unknown[] | undefined;
+    const restore = override(keys, 'flushInlineShortcutBuffer', (options) => {
+      if (!options?.defer) typed = [...keys.inlineShortcutBuffer];
+      flush.call(keys, options);
+    });
+    try {
+      return handleEvent.call(keys, event);
+    } finally {
+      restore();
+      if (typed) keys.inlineShortcutBuffer.splice(0, keys.inlineShortcutBuffer.length, ...typed);
+    }
+  };
 }
 
 /**

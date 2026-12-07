@@ -1,4 +1,5 @@
 import type { MathfieldElement } from 'mathlive';
+import { internalsOf, override } from './internals';
 import { formulaBox, inkBoxes } from './mathfield';
 
 // Selections in a formula, as in MathQuill or Word's equation editor: within
@@ -134,7 +135,7 @@ interface Inner {
 }
 
 function innerOf(mf: MathfieldElement): Inner | undefined {
-  const inner = (mf as unknown as { _mathfield?: Partial<Inner> })._mathfield;
+  const inner = internalsOf(mf) as Partial<Inner> | undefined;
   if (
     typeof inner?.scrollIntoView !== 'function' ||
     typeof inner.onSelectionDidChange !== 'function' ||
@@ -218,19 +219,6 @@ export function caretBox(mf: MathfieldElement, position: number): DOMRect | unde
     return { x: bounds.x - drawn.x, y: bounds.y - drawn.y, width: bounds.width, height: bounds.height };
   });
   return box && new DOMRect(formula.x + box.x, formula.y + box.y, box.width, box.height);
-}
-
-/**
- * Puts `value` in place of `object[name]`, until the function returned puts
- * back what was there (usually nothing of the object's own: its class's).
- */
-function override<T extends object, K extends keyof T>(object: T, name: K, value: T[K]): () => void {
-  const own = Object.getOwnPropertyDescriptor(object, name);
-  object[name] = value;
-  return () => {
-    if (own) Object.defineProperty(object, name, own);
-    else Reflect.deleteProperty(object, name);
-  };
 }
 
 /**

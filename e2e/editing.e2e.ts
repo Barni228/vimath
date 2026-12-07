@@ -14,6 +14,21 @@ test('$ starts a formula, and the arrow keys leave it', async ({ page }) => {
   await expectNote(page, 'ab$\\frac{x}{2}$ c\n');
 });
 
+test('typed shortcuts make math; Backspace takes back a letter of one', async ({ page }) => {
+  await openNote(page, 'ab\n', {});
+  await cursorAt(page, 2);
+  await press(page, '$');
+  await page.locator('math-field').waitFor();
+  await press(page, 'lin<BS>m');
+  await expect.poll(async () => (await formula(page))?.value).toBe('\\lim_{\\placeholder{}\\to\\placeholder{}}');
+  await press(page, '<Esc>');
+  await expect(page.locator('math-field')).toHaveCount(0);
+  await press(page, ' $');
+  await page.locator('math-field').waitFor();
+  await press(page, 'sinx');
+  await expect.poll(async () => (await formula(page))?.value).toBe('\\sin x');
+});
+
 test('$$ starts a formula on lines of its own; Enter on an empty line leaves it', async ({ page }) => {
   await openNote(page, 'ab\n', {});
   await cursorAt(page, 2);
