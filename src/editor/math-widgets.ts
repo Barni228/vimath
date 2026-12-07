@@ -164,8 +164,23 @@ class MathWidget extends WidgetType {
   }
 
   destroy(dom: HTMLElement): void {
-    if (editing?.dom === dom) editing = null;
+    if (editing?.dom !== dom) return;
+    editing = null;
+    hideMathKeyboardWhenDone();
   }
+}
+
+/**
+ * Hides the on-screen math keyboard (as on an iPad) once no formula is being
+ * edited. The formula editor hides it when a formula loses focus, but leaving
+ * a formula takes it off the page while it still has the focus, and Safari
+ * then tells of no focus lost: the math keyboard would stay, over the
+ * system's. A formula opened straight after keeps it.
+ */
+function hideMathKeyboardWhenDone(): void {
+  queueMicrotask(() => {
+    if (!editing && window.mathVirtualKeyboard?.visible) window.mathVirtualKeyboard.hide();
+  });
 }
 
 /**
@@ -517,6 +532,7 @@ function closeMath(session: Editing, move?: Way | 'here', acrossLines = false): 
   if (editing !== session) return;
   writeBack(session);
   editing = null;
+  hideMathKeyboardWhenDone();
   const { view, dom } = session;
   const range = rangeOfDom(view, dom);
   const empty = currentLatex(session) === '';

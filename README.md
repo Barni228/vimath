@@ -80,7 +80,9 @@ npm run build    # static site in dist/
 ```
 
 The end-to-end tests (in `e2e/`) use the Chrome installed on the machine and
-start the dev server themselves. `.github/workflows/test.yml` runs every test
+start the dev server themselves. The on-screen math keyboard's tests also run
+in Safari's engine, as on an iPad: install it once with
+`npx playwright install webkit`. `.github/workflows/test.yml` runs every test
 on each push and pull request.
 
 ## Publishing on GitHub Pages

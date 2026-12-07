@@ -19,7 +19,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      # In the Chrome that GitHub's runners come with.
+      # In the Chrome that GitHub's runners come with, and in Safari's
+      # engine (WebKit) for the on-screen keyboard as on an iPad.
+      - run: npx playwright install --with-deps webkit
       - run: npm run test:e2e
       - name: Keep traces of failed end-to-end tests
         if: failure()

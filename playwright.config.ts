@@ -1,4 +1,4 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 
 // End-to-end tests: the app in a real browser, typed at key by key. They run
 // against the dev server, which exposes the note's editor to them.
@@ -15,11 +15,16 @@ export default defineConfig({
   reporter: ci ? [['github'], ['list']] : 'list',
   use: {
     baseURL: `http://localhost:${port}/`,
-    // The Chrome already installed, here and on GitHub's runners.
-    channel: 'chrome',
     viewport: { width: 1100, height: 800 },
     trace: 'retain-on-failure',
   },
+  projects: [
+    // The Chrome already installed, here and on GitHub's runners.
+    { name: 'chrome', use: { channel: 'chrome' } },
+    // The on-screen math keyboard as on an iPad, in Safari's engine, which
+    // behaves differently there (`npx playwright install webkit` once).
+    { name: 'ipad', use: { ...devices['iPad Pro 11'] }, testMatch: 'on-screen-keyboard.e2e.ts' },
+  ],
   webServer: {
     command: `npx vite --port ${port} --strictPort`,
     url: `http://localhost:${port}/`,
