@@ -8,7 +8,7 @@ const question = (page: Page) => page.locator('#vim-confirm');
 // Vim's status line under the note, there while vim mode is on.
 const vimStatus = (page: Page) => page.locator('.cm-vim-panel');
 const savedVimMode = (page: Page) =>
-  page.evaluate(() => (JSON.parse(localStorage.getItem('math-notes/settings') ?? '{}') as { vimMode?: boolean }).vimMode === true);
+  page.evaluate(() => (JSON.parse(localStorage.getItem('vimath/settings') ?? '{}') as { vimMode?: boolean }).vimMode === true);
 
 async function openSettings(page: Page, settings = {}): Promise<void> {
   await openNote(page, 'Some text\n', settings);

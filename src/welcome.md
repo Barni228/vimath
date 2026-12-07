@@ -1,4 +1,4 @@
-# Welcome to Math Notes
+# Welcome to vimath
 
 Type `$` to start a formula and `$` again to finish it, like $f(x)=x^2+1$. Inside a formula, what you type turns into math as you go:
 

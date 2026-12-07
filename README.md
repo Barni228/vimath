@@ -1,4 +1,4 @@
-# Math Notes
+# vimath
 
 A note-taking app for math classes. You see typeset math as you type, not
 LaTeX source.

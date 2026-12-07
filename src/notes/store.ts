@@ -9,8 +9,8 @@ export interface Note {
   updated: number;
 }
 
-const NOTES_KEY = 'math-notes/notes';
-const CURRENT_KEY = 'math-notes/current';
+const NOTES_KEY = 'vimath/notes';
+const CURRENT_KEY = 'vimath/current';
 
 function isNote(value: unknown): value is Note {
   const note = value as Note;

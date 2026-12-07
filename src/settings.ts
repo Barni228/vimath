@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 export const FONT_SIZES = { min: 13, max: 28 };
 
-const KEY = 'math-notes/settings';
+const KEY = 'vimath/settings';
 
 function load(): Settings {
   try {

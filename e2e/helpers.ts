@@ -43,9 +43,9 @@ export async function openNote(page: Page, content: string, settings: Settings =
       sessionStorage.setItem('seeded', 'yes');
       localStorage.clear();
       const now = Date.now();
-      localStorage.setItem('math-notes/notes', JSON.stringify([{ id: 'note', content, created: now, updated: now }]));
-      localStorage.setItem('math-notes/current', 'note');
-      localStorage.setItem('math-notes/settings', JSON.stringify(settings));
+      localStorage.setItem('vimath/notes', JSON.stringify([{ id: 'note', content, created: now, updated: now }]));
+      localStorage.setItem('vimath/current', 'note');
+      localStorage.setItem('vimath/settings', JSON.stringify(settings));
     },
     [content, settings] as const,
   );

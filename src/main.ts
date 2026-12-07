@@ -167,7 +167,7 @@ function showTitle(el: HTMLElement, title: string): void {
 
 function renderTitle(): void {
   showTitle(titleEl, noteTitle(current.content));
-  document.title = `${plainTitle(current.content)} – Math Notes`;
+  document.title = `${plainTitle(current.content)} – vimath`;
 }
 
 function renderList(): void {
