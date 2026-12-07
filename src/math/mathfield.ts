@@ -6,9 +6,13 @@ import { fullSizeFractions, gatheredAsAligned, joinLinedUpLines, tidyLatex, toEd
 import { withNoteShortcuts } from './shortcuts';
 
 // The fonts come from mathlive/static.css, bundled with the app, so the
-// formula editor must not look for them itself. No key click sounds.
+// formula editor must not look for them itself. No key click sounds, and
+// no audio device opened for them: the formula editor opens one for its
+// first sound even with none to play, which held up the first key in a
+// formula for a moment.
 MathfieldElement.fontsDirectory = null;
 MathfieldElement.soundsDirectory = null;
+MathfieldElement.playSound = async () => {};
 
 const shortcuts = new Map<boolean, InlineShortcutDefinitions>();
 
@@ -343,7 +347,7 @@ export function inkBoxes(root: ParentNode, only?: RegExp): DOMRect[] {
 }
 
 /** The typeset formula inside the formula editor, without its padding. */
-function formulaBox(mf: MathfieldElement): DOMRect | undefined {
+export function formulaBox(mf: MathfieldElement): DOMRect | undefined {
   return mf.shadowRoot?.querySelector('.ML__latex')?.getBoundingClientRect();
 }
 

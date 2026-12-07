@@ -2,9 +2,11 @@ import type { MathfieldElement } from 'mathlive';
 import { formatDisplayLatex, formatInlineLatex, formulaFromNote, formulaLines, linesAsFormula, linesAsStored } from './latex';
 import { isLinedUp, moveToLineEdge, setFormulaValue } from './mathfield';
 import {
+  caretBox,
   depthAt,
   outside,
   quietly,
+  remembered,
   selectExactly,
   showSelectionAsCursor,
   showVisualHead,
@@ -144,12 +146,16 @@ const NAMED_KEYS = new Set([
 
 // ---------------------------------------------------------------------------
 // Stops. These move the caret about to find their way: call them quietly.
+// What depends only on the formula (not on where it is drawn) is kept until
+// it changes: `remembered`.
 
 /** The caret position at the start or end of the part (numerator, line…) that `p` is in. */
 function partEdge(mf: MathfieldElement, p: number, end: boolean): number {
-  mf.position = p;
-  mf.executeCommand(end ? 'moveToGroupEnd' : 'moveToGroupStart');
-  return mf.position;
+  return remembered(mf, `partEdge ${p} ${end}`, () => {
+    mf.position = p;
+    mf.executeCommand(end ? 'moveToGroupEnd' : 'moveToGroupStart');
+    return mf.position;
+  });
 }
 
 /** The caret position at the start or end of the line of math that `p` is on. */
@@ -167,16 +173,18 @@ function symbolEnd(mf: MathfieldElement, p: number): number | null {
 }
 
 function isStop(mf: MathfieldElement, p: number): boolean {
-  const end = symbolEnd(mf, p);
-  if (end !== null) return !/^\s*[_^]/.test(mf.getValue(p, end));
-  // The end of a part with something in it.
-  if (partEdge(mf, p, false) !== p) return false;
-  // An empty part: of a fraction, root or the like, or the whole formula.
-  if (mf.lastOffset === 0 || depthAt(mf, p) > 0) return true;
-  // An empty part of a line of math is a stop only if the whole line is
-  // empty (not the empty left side of lined-up lines).
-  const line = lineStarts(mf).indexOf(p);
-  return line >= 0 && formulaLines(mf.getValue('latex-without-placeholders'))[line]?.trim() === '';
+  return remembered(mf, `isStop ${p}`, () => {
+    const end = symbolEnd(mf, p);
+    if (end !== null) return !/^\s*[_^]/.test(mf.getValue(p, end));
+    // The end of a part with something in it.
+    if (partEdge(mf, p, false) !== p) return false;
+    // An empty part: of a fraction, root or the like, or the whole formula.
+    if (mf.lastOffset === 0 || depthAt(mf, p) > 0) return true;
+    // An empty part of a line of math is a stop only if the whole line is
+    // empty (not the empty left side of lined-up lines).
+    const line = lineStarts(mf).indexOf(p);
+    return line >= 0 && formulaLines(mf.getValue('latex-without-placeholders'))[line]?.trim() === '';
+  });
 }
 
 /**
@@ -193,27 +201,33 @@ function caretAfterMove(mf: MathfieldElement, from: number, forward: boolean): n
 
 /** The next caret position in reading order, or null at the end. */
 function step(mf: MathfieldElement, q: number, forward: boolean): number | null {
-  if (forward ? q >= mf.lastOffset : q <= 0) return null;
-  mf.position = q;
-  mf.executeCommand(forward ? 'moveToNextChar' : 'moveToPreviousChar');
-  const next = caretAfterMove(mf, q, forward);
-  return next === q ? null : next;
+  return remembered(mf, `step ${q} ${forward}`, () => {
+    if (forward ? q >= mf.lastOffset : q <= 0) return null;
+    mf.position = q;
+    mf.executeCommand(forward ? 'moveToNextChar' : 'moveToPreviousChar');
+    const next = caretAfterMove(mf, q, forward);
+    return next === q ? null : next;
+  });
 }
 
 function nextStop(mf: MathfieldElement, p: number): number | null {
-  let q: number | null = p;
-  for (let i = 0; i < 1000 && (q = step(mf, q, true)) !== null; i++) {
-    if (isStop(mf, q)) return q;
-  }
-  return null;
+  return remembered(mf, `nextStop ${p}`, () => {
+    let q: number | null = p;
+    for (let i = 0; i < 1000 && (q = step(mf, q, true)) !== null; i++) {
+      if (isStop(mf, q)) return q;
+    }
+    return null;
+  });
 }
 
 function previousStop(mf: MathfieldElement, p: number): number | null {
-  let q: number | null = p;
-  for (let i = 0; i < 1000 && (q = step(mf, q, false)) !== null; i++) {
-    if (isStop(mf, q)) return q;
-  }
-  return null;
+  return remembered(mf, `previousStop ${p}`, () => {
+    let q: number | null = p;
+    for (let i = 0; i < 1000 && (q = step(mf, q, false)) !== null; i++) {
+      if (isStop(mf, q)) return q;
+    }
+    return null;
+  });
 }
 
 /** The stop for a caret position: the symbol after it, or else the one before it. */
@@ -236,9 +250,13 @@ function currentStop(mf: MathfieldElement): number | null {
   return stopAt(mf, Math.min(from, to));
 }
 
-/** The box around the cursor's symbol (or empty part), for moving up and down. */
+/**
+ * The box around the cursor's symbol, for moving up and down; in an empty
+ * part, the box of the caret there, as the cursor is drawn in it.
+ */
 function stopBox(mf: MathfieldElement, stop: number): DOMRect | undefined {
-  return mf.getElementInfo(symbolEnd(mf, stop) ?? stop)?.bounds;
+  const end = symbolEnd(mf, stop);
+  return end === null ? caretBox(mf, stop) : mf.getElementInfo(end)?.bounds;
 }
 
 /**
@@ -276,14 +294,16 @@ function stopBelow(mf: MathfieldElement, stop: number, down: boolean): number | 
  * Where each line of math starts: the caret position at the start of its
  * first part (a line lined up at `=` is two parts).
  */
-function lineStarts(mf: MathfieldElement): number[] {
-  const parts: number[] = [];
-  for (let q: number | null = 0, i = 0; q !== null && i < 5000; q = step(mf, q, true), i++) {
-    if (depthAt(mf, q) === 0 && partEdge(mf, q, false) === q) parts.push(q);
-  }
-  const lines = Math.max(formulaLines(mf.getValue()).length, 1);
-  const perLine = Math.max(1, Math.round(parts.length / lines));
-  return parts.filter((_, i) => i % perLine === 0);
+function lineStarts(mf: MathfieldElement): readonly number[] {
+  return remembered(mf, 'lineStarts', () => {
+    const parts: number[] = [];
+    for (let q: number | null = 0, i = 0; q !== null && i < 5000; q = step(mf, q, true), i++) {
+      if (depthAt(mf, q) === 0 && partEdge(mf, q, false) === q) parts.push(q);
+    }
+    const lines = Math.max(formulaLines(mf.getValue()).length, 1);
+    const perLine = Math.max(1, Math.round(parts.length / lines));
+    return parts.filter((_, i) => i % perLine === 0);
+  });
 }
 
 /** Which line of math caret `p` is on, counting from 0. */
@@ -369,9 +389,14 @@ interface Brackets {
 
 /**
  * Every stop in the formula, in reading order, and the pairs of brackets
- * typed as two symbols, by the number of the group they make.
+ * typed as two symbols, by the number of the group they make. Kept until
+ * the formula changes: not to be changed by what reads it.
  */
 function placesOf(mf: MathfieldElement): { places: Place[]; brackets: Map<number, Brackets> } {
+  return remembered(mf, 'places', () => findPlaces(mf));
+}
+
+function findPlaces(mf: MathfieldElement): { places: Place[]; brackets: Map<number, Brackets> } {
   const places: Place[] = [];
   const brackets = new Map<number, Brackets>();
   // The parts the stop is in, outermost first, each with the brackets open in it.
@@ -744,7 +769,7 @@ function linesAsRegister(lines: string[], context: FormulaContext): RegisterText
 
 /** Puts vim's cursor on `stop`: selects its symbol, or puts the caret in its empty part. */
 function selectStop(mf: MathfieldElement, stop: number): void {
-  const end = quietly(() => symbolEnd(mf, stop));
+  const end = quietly(mf, () => symbolEnd(mf, stop));
   selectExactly(mf, stop, end ?? stop);
 }
 
@@ -756,7 +781,7 @@ function selectStop(mf: MathfieldElement, stop: number): void {
  * like, Esc stays on its first symbol, as vim's does at the start of a line.
  */
 export function placeVimCursor(mf: MathfieldElement, where: 'start' | 'end' | 'caret' | 'before'): void {
-  const stop = quietly(() => {
+  const stop = quietly(mf, () => {
     const [from, to] = mf.selection.ranges[0];
     const caret = Math.min(from, to);
     switch (where) {
@@ -818,7 +843,7 @@ function visualRange(mf: MathfieldElement, visual: NonNullable<NormalState['visu
 
 /** Draws visual mode: the selection, and the cursor on the symbol at its moving end. */
 function showVisual(mf: MathfieldElement, visual: NonNullable<NormalState['visual']>): void {
-  const [range, head] = quietly(() => [visualRange(mf, visual), symbolEnd(mf, visual.head)] as const);
+  const [range, head] = quietly(mf, () => [visualRange(mf, visual), symbolEnd(mf, visual.head)] as const);
   showSelectionAsCursor(mf, false);
   selectExactly(mf, range[0], range[1]);
   showVisualHead(mf, [visual.head, head ?? visual.head]);
@@ -873,7 +898,7 @@ export function normalModeKey(
     return { type: 'done' };
   }
   if (prefix === 'r') {
-    const outcome = quietly(() => replaceSymbol(mf, key, state));
+    const outcome = quietly(mf, () => replaceSymbol(mf, key, state));
     if (outcome.stop !== undefined && outcome.stop !== null) selectStop(mf, outcome.stop);
     return outcome.action;
   }
@@ -917,7 +942,7 @@ export function normalModeKey(
 
   // Finding the way moves the caret about; the cursor is put back after.
   const [from, to] = mf.selection.ranges[0];
-  const outcome = quietly(() => (state.visual ? visualCommand(mf, key, state, context) : command(mf, key, state, context)));
+  const outcome = quietly(mf, () => (state.visual ? visualCommand(mf, key, state, context) : command(mf, key, state, context)));
   if (state.visual) showVisual(mf, state.visual);
   else if (outcome.caret !== undefined) selectExactly(mf, outcome.caret, outcome.caret);
   else if (outcome.stop !== undefined && outcome.stop !== null) selectStop(mf, outcome.stop);

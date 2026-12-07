@@ -1,5 +1,5 @@
 import type { MathfieldElement } from 'mathlive';
-import { inkBoxes } from './mathfield';
+import { formulaBox, inkBoxes } from './mathfield';
 
 // Selections in a formula, as in MathQuill or Word's equation editor: within
 // a numerator a selection stays in the numerator, and once it reaches out of
@@ -10,29 +10,33 @@ import { inkBoxes } from './mathfield';
 
 /** How deep in the formula a caret position is: 0 on a line itself, 1 in a numerator, and so on. */
 export function depthAt(mf: MathfieldElement, position: number): number {
-  return mf.getElementInfo(position)?.depth ?? 0;
+  return remembered(mf, `depth ${position}`, () => mf.getElementInfo(position)?.depth ?? 0);
 }
 
 /** Where the part a caret position is in (a numerator, an exponent, a line) starts. */
 function partStart(mf: MathfieldElement, position: number): number {
-  mf.position = position;
-  mf.executeCommand('moveToGroupStart');
-  return mf.position;
+  return remembered(mf, `partStart ${position}`, () => {
+    mf.position = position;
+    mf.executeCommand('moveToGroupStart');
+    return mf.position;
+  });
 }
 
 /** The caret position just outside the fraction, root or the like that `position` is in. */
 export function outside(mf: MathfieldElement, position: number, forward: boolean): number {
-  const depth = depthAt(mf, position);
-  mf.position = position;
-  for (let i = 0; i < 16; i++) {
-    mf.executeCommand(forward ? 'moveToGroupEnd' : 'moveToGroupStart');
-    // Never off either end of the formula, which would leave it.
-    if (forward ? mf.position >= mf.lastOffset : mf.position <= 0) break;
-    // From a numerator this goes on into the denominator; then out.
-    mf.executeCommand(forward ? 'moveToNextChar' : 'moveToPreviousChar');
-    if (depthAt(mf, mf.position) < depth) break;
-  }
-  return mf.position;
+  return remembered(mf, `outside ${position} ${forward}`, () => {
+    const depth = depthAt(mf, position);
+    mf.position = position;
+    for (let i = 0; i < 16; i++) {
+      mf.executeCommand(forward ? 'moveToGroupEnd' : 'moveToGroupStart');
+      // Never off either end of the formula, which would leave it.
+      if (forward ? mf.position >= mf.lastOffset : mf.position <= 0) break;
+      // From a numerator this goes on into the denominator; then out.
+      mf.executeCommand(forward ? 'moveToNextChar' : 'moveToPreviousChar');
+      if (depthAt(mf, mf.position) < depth) break;
+    }
+    return mf.position;
+  });
 }
 
 /**
@@ -103,12 +107,197 @@ export function selectExactly(mf: MathfieldElement, from: number, to: number): v
   layers.get(mf)?.redraw();
 }
 
-/** Runs `probe`, which moves the caret about, without the selection being redrawn or widened. */
-export function quietly<T>(probe: () => T): T {
+/**
+ * The formula editor behind the element, which its public API does not
+ * give. Each caret move made through the element has it draw the whole
+ * formula again and tell of the new selection, though moving the caret
+ * changes nothing drawn but the caret: probing a formula of a few lines
+ * with hundreds of moves took seconds a key. These are what it does that
+ * with. Undefined if the formula editor no longer has them.
+ */
+interface Inner {
+  scrollIntoView(): void;
+  onSelectionDidChange(): void;
+  dirty: boolean;
+  /** The formula's root is new for a new value, and counts its changes. */
+  model: { selection: unknown; root: { changeCounter: number } };
+}
+
+function innerOf(mf: MathfieldElement): Inner | undefined {
+  const inner = (mf as unknown as { _mathfield?: Partial<Inner> })._mathfield;
+  if (
+    typeof inner?.scrollIntoView !== 'function' ||
+    typeof inner.onSelectionDidChange !== 'function' ||
+    typeof inner.dirty !== 'boolean' ||
+    typeof inner.model?.root?.changeCounter !== 'number'
+  ) {
+    return undefined;
+  }
+  return inner as Inner;
+}
+
+/** A formula editor being probed (with `quietly`). */
+interface Probe {
+  inner: Inner;
+  /** Where the caret is drawn, if it is drawn as a caret and that is known. */
+  caret: number | undefined;
+  /** Drawn with the caret elsewhere than where the selection is put back. */
+  redrawn: boolean;
+  /** Draws the formula as it now is, with nothing scrolled. */
+  draw(): void;
+}
+const probing = new WeakMap<MathfieldElement, Probe>();
+
+/** Where the caret is, if the selection is only a caret. */
+function caretOf(mf: MathfieldElement): number | undefined {
+  const [from, to] = mf.selection.ranges[0];
+  return from === to ? from : undefined;
+}
+
+/** What probes found in a formula, as it was when they found it. */
+interface Found {
+  root: Inner['model']['root'];
+  changes: number;
+  values: Map<string, unknown>;
+}
+const found = new WeakMap<MathfieldElement, Found>();
+
+/**
+ * What `probe` finds out about the formula, kept for as long as the formula
+ * stays as it is, so that it is found out once rather than at every key:
+ * where its parts start and end, its lines, its stops. Only for a probe
+ * whose answer depends on nothing else, not on where things are drawn (a
+ * window grown wider moves them), and only while probing (`quietly`), as
+ * a kept answer leaves the caret where it was. `key` names the question.
+ */
+export function remembered<T>(mf: MathfieldElement, key: string, probe: () => T): T {
+  const inner = probing.get(mf)?.inner;
+  if (!inner) return probe();
+  const { root } = inner.model;
+  let kept = found.get(mf);
+  if (kept?.root !== root || kept.changes !== root.changeCounter) {
+    kept = { root, changes: root.changeCounter, values: new Map() };
+    found.set(mf, kept);
+  }
+  if (kept.values.has(key)) return kept.values.get(key) as T;
+  const value = probe();
+  if (inner.model.root === kept.root && kept.root.changeCounter === kept.changes) kept.values.set(key, value);
+  return value;
+}
+
+/**
+ * The box of the caret at `position` in an empty part of the formula (an
+ * empty cell of cases or a matrix, an empty line), as it is drawn with the
+ * caret in it: there the caret is drawn in place of the empty part, which
+ * has a box of its own otherwise, as high as its row. That is how vim's
+ * cursor on an empty part is drawn. While probing it is drawn so to find
+ * out, once for as long as the formula stays as it is.
+ */
+export function caretBox(mf: MathfieldElement, position: number): DOMRect | undefined {
+  const probe = probing.get(mf);
+  const formula = formulaBox(mf);
+  if (!probe || probe.caret === position || !formula) return mf.getElementInfo(position)?.bounds;
+  // Where in the typeset formula, so that it is the same wherever the
+  // formula is scrolled to.
+  const box = remembered(mf, `caretBox ${position} ${formula.width} ${formula.height}`, () => {
+    mf.position = position;
+    probe.draw();
+    const drawn = formulaBox(mf);
+    const bounds = mf.getElementInfo(position)?.bounds;
+    if (!drawn || !bounds) return undefined;
+    return { x: bounds.x - drawn.x, y: bounds.y - drawn.y, width: bounds.width, height: bounds.height };
+  });
+  return box && new DOMRect(formula.x + box.x, formula.y + box.y, box.width, box.height);
+}
+
+/**
+ * Runs `probe`, which moves the caret about, without the selection being
+ * redrawn or widened. Moves alone are not drawn or told of: after them the
+ * selection is put back as it was, unnoticed. A change to the formula is
+ * drawn as usual, and is followed by the selection it leaves.
+ */
+export function quietly<T>(mf: MathfieldElement, probe: () => T): T {
+  const inner = probing.has(mf) ? undefined : innerOf(mf);
   quiet++;
+  if (!inner) {
+    try {
+      return probe();
+    } finally {
+      quiet--;
+    }
+  }
+  const { model } = inner;
+  const selection = model.selection;
+  const changes = model.root.changeCounter;
+  // What is drawn may be behind the formula, if it was waiting to be drawn.
+  const wasDirty = inner.dirty;
+  let current = !wasDirty;
+  let drawn = changes;
+  // The formula editor's own methods, put back after: they are its class's.
+  const patched = inner as Partial<Pick<Inner, 'scrollIntoView' | 'onSelectionDidChange'>>;
+  const ownScroll = Object.getOwnPropertyDescriptor(inner, 'scrollIntoView');
+  const ownNotify = Object.getOwnPropertyDescriptor(inner, 'onSelectionDidChange');
+  const { scrollIntoView } = inner;
+  const state: Probe = {
+    inner,
+    caret: wasDirty ? undefined : caretOf(mf),
+    redrawn: false,
+    draw: () => {
+      // Drawing it scrolls it to the caret too, and what was measured
+      // before would no longer be where it is: not scrolled.
+      const content = mf.shadowRoot?.querySelector('[part=content]');
+      const unscrolled = [mf, content].filter((element): element is HTMLElement => element instanceof HTMLElement);
+      for (const element of unscrolled) {
+        element.scroll = () => {};
+        element.scrollIntoView = () => {};
+      }
+      inner.dirty = true;
+      try {
+        scrollIntoView.call(inner);
+      } finally {
+        for (const element of unscrolled) {
+          delete (element as Partial<HTMLElement>).scroll;
+          delete (element as Partial<HTMLElement>).scrollIntoView;
+        }
+      }
+      current = true;
+      drawn = model.root.changeCounter;
+      state.caret = caretOf(mf);
+      state.redrawn = true;
+    },
+  };
+  inner.scrollIntoView = () => {
+    // Drawn again only when the formula has changed, as where things are
+    // drawn is then needed.
+    if (current && model.root.changeCounter === drawn) return;
+    current = true;
+    drawn = model.root.changeCounter;
+    scrollIntoView.call(inner);
+    state.caret = caretOf(mf);
+  };
+  inner.onSelectionDidChange = () => {};
+  probing.set(mf, state);
   try {
     return probe();
   } finally {
+    const changed = model.root.changeCounter !== changes;
+    if (!changed) model.selection = selection;
+    if (ownScroll) Object.defineProperty(inner, 'scrollIntoView', ownScroll);
+    else delete patched.scrollIntoView;
+    if (ownNotify) Object.defineProperty(inner, 'onSelectionDidChange', ownNotify);
+    else delete patched.onSelectionDidChange;
+    probing.delete(mf);
+    if (changed) inner.onSelectionDidChange();
+    // Drawn with the caret elsewhere: drawn again as it is.
+    if (state.redrawn) inner.dirty = true;
+    if (inner.dirty) {
+      // Only moved about and put back: what is drawn is still right. (Moves
+      // leave the formula editor waiting to draw, and it would not then
+      // draw the next change.) Otherwise drawn now, as each move would have.
+      if (!changed && !wasDirty && !state.redrawn) inner.dirty = false;
+      // In view, as each move would have had it.
+      inner.scrollIntoView();
+    }
     quiet--;
   }
 }
@@ -300,7 +489,7 @@ export function setUpSelection(mf: MathfieldElement, host: HTMLElement): void {
       const backward = direction === 'backward';
       const anchor = backward ? to : from;
       const head = backward ? from : to;
-      const [a, h] = wholeParts(mf, anchor, head, Math.sign(head - lastHead));
+      const [a, h] = quietly(mf, () => wholeParts(mf, anchor, head, Math.sign(head - lastHead)));
       // Finding the parts moved the caret about; put the selection back, widened.
       mf.selection = { ranges: [[Math.min(a, h), Math.max(a, h)]], direction: h < a ? 'backward' : 'forward' };
       adjusting = false;
