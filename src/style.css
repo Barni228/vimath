@@ -444,6 +444,49 @@ dialog code {
   font-size: 0.8rem;
   margin-top: 0.2rem;
 }
+
+/* Said only where a touchscreen is all there is to point with: no mouse or
+   trackpad, so most likely no keyboard either. */
+.touch-only {
+  display: none;
+}
+@media (pointer: coarse) {
+  .touch-only {
+    display: block;
+  }
+}
+@media (any-pointer: fine) {
+  .touch-only {
+    display: none;
+  }
+}
+
+/* Asking before vim mode goes on */
+#vim-confirm {
+  width: min(26rem, calc(100vw - 2rem));
+}
+#vim-confirm h2 {
+  margin: 0 0 0.7rem;
+  font-size: 1.1rem;
+}
+#vim-confirm p,
+#vim-confirm li {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+#vim-confirm ul {
+  padding-left: 1.2rem;
+  margin: 0 0 0.8rem;
+}
+#vim-confirm li + li {
+  margin-top: 0.3rem;
+}
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.2rem;
+}
 #font-size-value {
   min-width: 3.2rem;
   text-align: right;

@@ -111,8 +111,26 @@
         <span>
           <span class="setting-name">Vim mode</span>
           <span class="setting-hint">Vim's keys for moving and editing, in the text and in formulas. Esc switches to normal mode, i back to typing.</span>
+          <span class="setting-hint touch-only">On a touchscreen, vim needs a physical keyboard: the on-screen keyboards have no Esc key.</span>
         </span>
       </label>
+    </dialog>
+
+    <dialog id="vim-confirm" aria-labelledby="vim-confirm-title">
+      <form method="dialog">
+        <h2 id="vim-confirm-title">Turn on vim mode?</h2>
+        <p>Vim is a way of editing with the keyboard alone, for people who already know it. With it on, the keys you press don't always type:</p>
+        <ul>
+          <li>The note is in <b>normal mode</b>, where keys are commands: <kbd>x</kbd> deletes a character, <kbd>d</kbd> <kbd>d</kbd> a whole line, <kbd>u</kbd> undoes.</li>
+          <li>Press <kbd>i</kbd> to type, and <kbd>Esc</kbd> to go back to normal mode.</li>
+        </ul>
+        <p class="hint touch-only">On a touchscreen it needs a physical keyboard: the on-screen keyboards have no <kbd>Esc</kbd> key.</p>
+        <p class="hint">You can turn it off again here in Settings at any time.</p>
+        <div class="dialog-buttons">
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="on" class="primary">Turn on vim mode</button>
+        </div>
+      </form>
     </dialog>
 
     <script type="module" src="/src/main.ts"></script>

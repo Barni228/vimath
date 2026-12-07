@@ -34,6 +34,7 @@ const fontSizeValue = $<HTMLOutputElement>('font-size-value');
 const alignInput = $<HTMLInputElement>('align-equals');
 const fullSizeInput = $<HTMLInputElement>('full-size-fractions');
 const vimInput = $<HTMLInputElement>('vim-mode');
+const vimConfirm = $<HTMLDialogElement>('vim-confirm');
 const scrim = $('scrim');
 
 // ---------------------------------------------------------------------------
@@ -253,7 +254,7 @@ $('download').addEventListener('click', download);
 $('delete-note').addEventListener('click', deleteCurrentNote);
 $('show-help').addEventListener('click', () => help.showModal());
 $('show-settings').addEventListener('click', () => settingsDialog.showModal());
-for (const dialog of [help, settingsDialog]) {
+for (const dialog of [help, settingsDialog, vimConfirm]) {
   dialog.querySelector('.close-dialog')?.addEventListener('click', () => dialog.close());
   // A click on the dimmed page around the dialog closes it.
   dialog.addEventListener('click', (event) => {
@@ -280,7 +281,20 @@ fontSizeInput.max = String(FONT_SIZES.max);
 fontSizeInput.addEventListener('input', () => updateSettings({ fontSize: Number(fontSizeInput.value) }));
 alignInput.addEventListener('change', () => updateSettings({ alignAtEquals: alignInput.checked }));
 fullSizeInput.addEventListener('change', () => updateSettings({ fullSizeFractions: fullSizeInput.checked }));
-vimInput.addEventListener('change', () => updateSettings({ vimMode: vimInput.checked }));
+// Vim mode goes on only once confirmed: with it on, keys are commands until
+// `i` is pressed, which would leave someone who doesn't know vim stuck.
+vimInput.addEventListener('change', () => {
+  if (!vimInput.checked) {
+    updateSettings({ vimMode: false });
+    return;
+  }
+  vimInput.checked = false;
+  vimConfirm.returnValue = '';
+  vimConfirm.showModal();
+});
+vimConfirm.addEventListener('close', () => {
+  if (vimConfirm.returnValue === 'on') updateSettings({ vimMode: true });
+});
 onSettingsChange((settings, previous) => {
   showSettings();
   if (settings.alignAtEquals !== previous.alignAtEquals || settings.fullSizeFractions !== previous.fullSizeFractions) {
