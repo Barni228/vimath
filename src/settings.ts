@@ -10,9 +10,16 @@ export interface Settings {
    * smaller in formulas within text and in fractions within fractions.
    */
   fullSizeFractions: boolean;
+  /** Vim's keys for moving and editing, in the text and in formulas. */
+  vimMode: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { fontSize: 17, alignAtEquals: false, fullSizeFractions: false };
+export const DEFAULT_SETTINGS: Settings = {
+  fontSize: 17,
+  alignAtEquals: false,
+  fullSizeFractions: false,
+  vimMode: false,
+};
 export const FONT_SIZES = { min: 13, max: 28 };
 
 const KEY = 'math-notes/settings';
@@ -26,6 +33,7 @@ function load(): Settings {
         fontSize >= FONT_SIZES.min && fontSize <= FONT_SIZES.max ? fontSize : DEFAULT_SETTINGS.fontSize,
       alignAtEquals: saved.alignAtEquals === true,
       fullSizeFractions: saved.fullSizeFractions === true,
+      vimMode: saved.vimMode === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

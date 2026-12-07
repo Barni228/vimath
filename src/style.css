@@ -14,6 +14,9 @@
   --editing-ring: rgba(47, 91, 211, 0.35);
   --selection: rgba(47, 91, 211, 0.22);
   --selection-unfocused: rgba(0, 0, 0, 0.09);
+  /* Vim's cursor: not blue, unlike the selection, the formulas being edited
+     and the accent, so it stands out among them */
+  --vim-cursor: rgba(0, 0, 0, 0.18);
   --source-math: #9b3b8c;
   --keyboard-height: 0px;
   color-scheme: light;
@@ -34,6 +37,7 @@
     --editing-ring: rgba(124, 156, 255, 0.4);
     --selection: rgba(124, 156, 255, 0.28);
     --selection-unfocused: rgba(255, 255, 255, 0.12);
+    --vim-cursor: rgba(255, 255, 255, 0.3);
     --source-math: #e08fd2;
     color-scheme: dark;
   }
@@ -226,8 +230,24 @@ main {
 
 /* Formulas */
 .cm-math {
+  position: relative;
+  /* Its background (below) goes behind it, but not behind the note. */
+  isolation: isolate;
   cursor: pointer;
+}
+/* A formula's background (on hover, while edited, as vim's cursor) covers
+   all it draws, such as limits above and below an evaluation bar that reach
+   past its line; measureInk() in math-widgets.ts says how far. */
+.cm-math::before {
+  content: '';
+  position: absolute;
+  top: calc(-1 * var(--ink-top, 0px));
+  bottom: calc(-1 * var(--ink-bottom, 0px));
+  left: calc(-1 * var(--ink-left, 0px));
+  right: calc(-1 * var(--ink-right, 0px));
+  z-index: -1;
   border-radius: 5px;
+  pointer-events: none;
 }
 .cm-math-inline {
   display: inline-block;
@@ -239,12 +259,13 @@ main {
   padding: 0.4em 0;
   overflow-x: auto;
 }
-.cm-math:hover {
+.cm-math:hover::before {
   background: var(--hover);
 }
 .cm-math.cm-math-editing {
-  position: relative;
   cursor: text;
+}
+.cm-math.cm-math-editing::before {
   background: var(--editing);
   box-shadow: 0 0 0 1px var(--editing-ring);
 }
@@ -258,6 +279,10 @@ main {
   position: absolute;
   background: var(--selection);
   border-radius: 3px;
+}
+/* Vim's normal-mode cursor in a formula: the symbol under it, selected */
+.cm-math-selection.vim-cursor > span {
+  background: var(--vim-cursor);
 }
 .cm-math-empty {
   display: inline-block;
@@ -275,7 +300,6 @@ math-field {
   background: transparent;
   border: 0;
   padding: 0;
-  min-width: 1em;
   vertical-align: baseline;
   outline: none;
   --caret-color: var(--accent);
@@ -290,6 +314,23 @@ math-field {
 math-field:focus,
 math-field:focus-within {
   outline: none;
+}
+/* An open formula is as big as the same formula drawn, so the text around
+   it stays put. The formula editor pads itself; keep only room for the caret
+   at either end, taken from the formula's own padding. */
+math-field::part(container) {
+  padding: 0;
+  min-height: 0;
+}
+math-field::part(content) {
+  padding: 0 2px 0 1px;
+}
+.cm-math-inline.cm-math-editing {
+  padding: 0 0 0 1px;
+}
+/* An empty formula being edited still has room for the caret. */
+.cm-math-blank math-field {
+  min-width: 0.8em;
 }
 /* The math keyboard opens by itself on touch screens; no buttons needed. */
 math-field::part(menu-toggle),
@@ -406,4 +447,27 @@ dialog code {
   text-align: right;
   color: var(--muted);
   font-size: 0.875rem;
+}
+
+/* Vim mode: the cursor in normal mode, and on a formula the formula itself */
+/* Vim's own cursor is a box drawn over the character; it is drawn as a
+   box behind the character instead (vim-cursor.ts). */
+#editor .cm-fat-cursor {
+  display: none;
+}
+/* The cursor: a box behind the character, in the cursor's own color; the
+   same on a formula, and on a symbol in one. */
+.cm-vimCursor {
+  background: var(--vim-cursor);
+  border-radius: 2px;
+}
+.cm-editor:not(.cm-focused) .cm-vimCursor {
+  background: none;
+  outline: 1px solid var(--faint);
+}
+.cm-focused .cm-math.cm-math-vimCursor:not(.cm-math-editing)::before {
+  background: var(--vim-cursor);
+}
+.cm-editor:not(.cm-focused) .cm-math.cm-math-vimCursor:not(.cm-math-editing)::before {
+  box-shadow: 0 0 0 1px var(--faint);
 }

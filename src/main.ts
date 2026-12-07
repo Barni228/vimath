@@ -3,6 +3,7 @@ import type { EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { createEditor, createNoteState, showSource } from './editor/editor';
 import { closeActiveMath, insertDisplayMath, insertInlineMath, redrawMath } from './editor/math-widgets';
+import { setVimMode } from './editor/vim';
 import { renderLatex } from './math/mathfield';
 import { SHORTCUT_HELP } from './math/shortcuts';
 import {
@@ -32,6 +33,7 @@ const fontSizeInput = $<HTMLInputElement>('font-size');
 const fontSizeValue = $<HTMLOutputElement>('font-size-value');
 const alignInput = $<HTMLInputElement>('align-equals');
 const fullSizeInput = $<HTMLInputElement>('full-size-fractions');
+const vimInput = $<HTMLInputElement>('vim-mode');
 const scrim = $('scrim');
 
 // ---------------------------------------------------------------------------
@@ -107,6 +109,7 @@ function openNote(note: Note): void {
   setCurrentId(note.id);
   view.setState(stateFor(note));
   showSource(view, sourceShown);
+  setVimMode(view, getSettings().vimMode);
   renderTitle();
   renderList();
   closeSidebar();
@@ -133,6 +136,7 @@ function deleteCurrentNote(): void {
   setCurrentId(next.id);
   view.setState(stateFor(next));
   showSource(view, sourceShown);
+  setVimMode(view, getSettings().vimMode);
   renderTitle();
   renderList();
 }
@@ -261,12 +265,14 @@ for (const dialog of [help, settingsDialog]) {
 // Settings
 
 function showSettings(): void {
-  const { fontSize, alignAtEquals, fullSizeFractions } = getSettings();
+  const { fontSize, alignAtEquals, fullSizeFractions, vimMode } = getSettings();
   document.documentElement.style.setProperty('--note-font-size', `${fontSize}px`);
   fontSizeInput.value = String(fontSize);
   fontSizeValue.textContent = `${fontSize} px`;
   alignInput.checked = alignAtEquals;
   fullSizeInput.checked = fullSizeFractions;
+  vimInput.checked = vimMode;
+  $('vim-help').hidden = !vimMode;
 }
 
 fontSizeInput.min = String(FONT_SIZES.min);
@@ -274,11 +280,16 @@ fontSizeInput.max = String(FONT_SIZES.max);
 fontSizeInput.addEventListener('input', () => updateSettings({ fontSize: Number(fontSizeInput.value) }));
 alignInput.addEventListener('change', () => updateSettings({ alignAtEquals: alignInput.checked }));
 fullSizeInput.addEventListener('change', () => updateSettings({ fullSizeFractions: fullSizeInput.checked }));
+vimInput.addEventListener('change', () => updateSettings({ vimMode: vimInput.checked }));
 onSettingsChange((settings, previous) => {
   showSettings();
   if (settings.alignAtEquals !== previous.alignAtEquals || settings.fullSizeFractions !== previous.fullSizeFractions) {
     closeActiveMath();
     view.dispatch({ effects: redrawMath.of(null) });
+  }
+  if (settings.vimMode !== previous.vimMode) {
+    closeActiveMath();
+    setVimMode(view, settings.vimMode);
   }
   view.requestMeasure();
 });

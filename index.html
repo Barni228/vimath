@@ -59,6 +59,18 @@
         <dt><kbd>Ctrl/⌘</kbd> <kbd>E</kbd></dt><dd>Show the note's source (Markdown and LaTeX), or its formulas again</dd>
         <dt><kbd>#</kbd> <kbd>Space</kbd></dt><dd>Heading; <code>- </code> starts a list, <code>**bold**</code>, <code>*italic*</code></dd>
       </dl>
+      <div id="vim-help" hidden>
+        <h3>Vim mode</h3>
+        <dl class="keys">
+          <dt><kbd>$</kbd></dt><dd>In insert mode, starts a formula. In normal mode, end of the line.</dd>
+          <dt><kbd>g</kbd> <kbd>m</kbd></dt><dd>In normal mode, starts a formula at the cursor</dd>
+          <dt><kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd></dt><dd>Move into and out of formulas, as the arrow keys do</dd>
+          <dt><kbd>Enter</kbd></dt><dd>On a formula, edits it</dd>
+          <dt><kbd>Esc</kbd></dt><dd>In a formula, normal mode; again, back to the text, on the formula</dd>
+          <dt>In a formula</dt><dd>The cursor highlights the symbol under it. <kbd>h</kbd> and <kbd>l</kbd> visit every symbol in order: a whole fraction or root first, then what is in it. <kbd>w</kbd> <kbd>b</kbd> <kbd>0</kbd> <kbd>$</kbd> <kbd>x</kbd> <kbd>X</kbd> <kbd>i</kbd> <kbd>a</kbd> <kbd>I</kbd> <kbd>A</kbd> <kbd>o</kbd> <kbd>O</kbd> <kbd>u</kbd> work as in the text.</dd>
+          <dt>In the text</dt><dd>Other motions treat a formula as one character; <kbd>x</kbd>, <kbd>d</kbd>, <kbd>c</kbd> and <kbd>y</kbd> take it whole.</dd>
+        </dl>
+      </div>
       <h3>Inside a formula</h3>
       <p class="hint">Type these and they turn into math as you type. Type <kbd>\</kbd> and a name for any other LaTeX command.</p>
       <table id="shortcut-table"></table>
@@ -86,6 +98,13 @@
         <span>
           <span class="setting-name">Full-size fractions</span>
           <span class="setting-hint">Numbers in a fraction are as big as the rest of the formula, also in formulas within text and in fractions within fractions.</span>
+        </span>
+      </label>
+      <label class="setting">
+        <input id="vim-mode" type="checkbox" />
+        <span>
+          <span class="setting-name">Vim mode</span>
+          <span class="setting-hint">Vim's keys for moving and editing, in the text and in formulas. Esc switches to normal mode, i back to typing.</span>
         </span>
       </label>
     </dialog>

@@ -15,7 +15,7 @@ interface Band {
 }
 
 /** Where layer coordinates start on the page, as the editor's own layers measure them. */
-function layerOrigin(view: EditorView): { left: number; top: number } {
+export function layerOrigin(view: EditorView): { left: number; top: number } {
   const rect = view.scrollDOM.getBoundingClientRect();
   return {
     left: rect.left - view.scrollDOM.scrollLeft * view.scaleX,

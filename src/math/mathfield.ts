@@ -309,6 +309,30 @@ export function deleteToLineStart(mf: MathfieldElement): void {
   }
 }
 
+/**
+ * The boxes of what a typeset formula draws: its characters, and the shapes
+ * of root signs and the like. A symbol's own box from the formula editor is
+ * only as tall as a line of text, though a tall bar (as in `\Big|`) or a
+ * limit above it reaches further. With `only`, just the characters it matches.
+ */
+export function inkBoxes(root: ParentNode, only?: RegExp): DOMRect[] {
+  const boxes: DOMRect[] = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    // Spacing is drawn with zero-width spaces.
+    const text = node.data.replace(/[\s\u200b]/g, '');
+    if (!text || (only && !only.test(text))) continue;
+    range.selectNodeContents(node);
+    for (const box of range.getClientRects()) if (box.width > 0 && box.height > 0) boxes.push(box);
+  }
+  for (const svg of root.querySelectorAll('svg')) {
+    const box = svg.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0) boxes.push(box);
+  }
+  return boxes;
+}
+
 /** The typeset formula inside the formula editor, without its padding. */
 function formulaBox(mf: MathfieldElement): DOMRect | undefined {
   return mf.shadowRoot?.querySelector('.ML__latex')?.getBoundingClientRect();

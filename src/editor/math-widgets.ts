@@ -13,6 +13,7 @@ import {
   editorValue,
   focusMathfield,
   hasSeveralLines,
+  inkBoxes,
   isLinedUp,
   isOnFormula,
   moveToAdjacentLine,
@@ -24,9 +25,13 @@ import {
   splitIntoLinedUpLines,
 } from '../math/mathfield';
 import { setUpSelection } from '../math/selection';
+import { normalModeKey, placeVimCursor, showNormalCursor } from '../math/vim';
+import type { NormalAction } from '../math/vim';
 import { getSettings } from '../settings';
 import { findMath } from './math-ranges';
 import type { MathRange } from './math-ranges';
+import { setTextVimMode, showFormulaMode, textVimMode, typeInText } from './vim-mode';
+import type { VimMode } from './vim-mode';
 
 // Formulas in a note are drawn typeset. Clicking one, or moving the cursor
 // into it, swaps it for a formula editor; every change made there is written
@@ -112,6 +117,7 @@ class MathWidget extends WidgetType {
         if (isOnFormula(session.mf, event.clientX, event.clientY)) return;
         event.stopPropagation();
         placeCaretAtPoint(session.mf, event.clientX, event.clientY);
+        if (session.vim === 'normal') placeVimCursor(session.mf, 'caret');
       },
       { capture: true },
     );
@@ -184,14 +190,38 @@ function clickOrDrag(view: EditorView, dom: HTMLElement, down: MouseEvent): void
 }
 
 function paintStatic(dom: HTMLElement, latex: string, display: boolean): void {
-  dom.classList.remove('cm-math-editing');
+  dom.classList.remove('cm-math-editing', 'cm-math-blank');
   if (!latex) {
     dom.innerHTML = '<span class="cm-math-empty"></span>';
-    return;
+  } else {
+    dom.innerHTML = renderLatex(latex, display);
+    // A note may come from someone else: links in formulas are not followed.
+    for (const link of dom.querySelectorAll('[href]')) link.removeAttribute('href');
   }
-  dom.innerHTML = renderLatex(latex, display);
-  // A note may come from someone else: links in formulas are not followed.
-  for (const link of dom.querySelectorAll('[href]')) link.removeAttribute('href');
+  requestAnimationFrame(() => measureInk(dom));
+}
+
+/**
+ * How far what a formula draws reaches past its box, as limits above and
+ * below an evaluation bar do, kept as CSS variables: its background (on
+ * hover, as vim's cursor, while it is edited) then covers all of it, while
+ * the lines of text around it keep their places.
+ */
+function measureInk(dom: HTMLElement): void {
+  if (!dom.isConnected) return;
+  const field = dom.querySelector('math-field')?.shadowRoot;
+  const own = dom.getBoundingClientRect();
+  const reach = { top: 0, bottom: 0, left: 0, right: 0 };
+  for (const box of inkBoxes(field?.querySelector('.ML__latex') ?? field ?? dom)) {
+    reach.top = Math.max(reach.top, own.top - box.top);
+    reach.bottom = Math.max(reach.bottom, box.bottom - own.bottom);
+    reach.left = Math.max(reach.left, own.left - box.left);
+    reach.right = Math.max(reach.right, box.right - own.right);
+  }
+  for (const [side, by] of Object.entries(reach)) {
+    // A pixel of room beyond anything that reaches out.
+    dom.style.setProperty(`--ink-${side}`, by > 0.5 ? `${Math.ceil(by) + 1}px` : '0px');
+  }
 }
 
 // The editor keeps its own record of line heights. Formulas change size when
@@ -200,7 +230,10 @@ const observers = new WeakMap<EditorView, ResizeObserver>();
 function sizeObserver(view: EditorView): ResizeObserver {
   let observer = observers.get(view);
   if (!observer) {
-    observer = new ResizeObserver(() => view.requestMeasure());
+    observer = new ResizeObserver((entries) => {
+      view.requestMeasure();
+      for (const entry of entries) measureInk(entry.target as HTMLElement);
+    });
     observers.set(view, observer);
   }
   return observer;
@@ -236,6 +269,12 @@ interface Editing {
   openedText: string;
   openedValue: string;
   changed: boolean;
+  /** With vim mode on, the formula's own vim mode. */
+  vim?: VimMode;
+  /** Keys typed so far of a normal-mode command, such as a count. */
+  pending: { keys: string };
+  /** A normal-mode command is moving the caret, and handles the formula's edges itself. */
+  busy?: boolean;
 }
 
 let editing: Editing | null = null;
@@ -262,7 +301,11 @@ function domOfRange(view: EditorView, range: MathRange): HTMLElement | undefined
   return undefined;
 }
 
-function openMath(view: EditorView, dom: HTMLElement, caret: Caret): void {
+/**
+ * Opens the formula drawn in `dom` for editing. With vim mode on, it opens in
+ * `mode`, or else in the mode the text is in.
+ */
+function openMath(view: EditorView, dom: HTMLElement, caret: Caret, mode?: VimMode): void {
   if (editing?.dom === dom) {
     focusMathfield(editing.mf);
     return;
@@ -288,12 +331,23 @@ function openMath(view: EditorView, dom: HTMLElement, caret: Caret): void {
     openedText: view.state.sliceDoc(range.latexFrom, range.latexTo),
     openedValue: comparable(mf),
     changed: false,
+    pending: { keys: '' },
   };
   editing = session;
+  const textMode = textVimMode(view);
+  if (textMode) setFormulaMode(session, mode ?? textMode);
 
-  mf.addEventListener('input', () => writeBack(session));
+  const markBlank = () => dom.classList.toggle('cm-math-blank', mf.lastOffset === 0);
+  markBlank();
+  requestAnimationFrame(() => measureInk(dom));
+  mf.addEventListener('input', () => {
+    markBlank();
+    writeBack(session);
+    requestAnimationFrame(() => measureInk(dom));
+  });
   mf.addEventListener('move-out', (event) => {
     event.preventDefault();
+    if (session.busy) return;
     // Moving right past the end of some words in a formula goes back to math.
     if (mf.mode === 'text' && event.detail.direction === 'forward') {
       mf.executeCommand(['switchMode', 'math']);
@@ -309,6 +363,8 @@ function openMath(view: EditorView, dom: HTMLElement, caret: Caret): void {
     queueMicrotask(() => closeMath(session, direction));
   });
   mf.addEventListener('keydown', (event) => onMathKey(session, event), { capture: true });
+  // A click in normal mode puts vim's cursor on the symbol clicked.
+  mf.addEventListener('pointerup', () => setTimeout(() => keepNormalCursor(session)));
   mf.addEventListener('focusout', () => {
     // Focus can move inside the formula editor itself; only close once it
     // has really gone elsewhere.
@@ -326,24 +382,35 @@ function openMath(view: EditorView, dom: HTMLElement, caret: Caret): void {
   if (caret === 'start') mf.executeCommand('moveToMathfieldStart');
   else if (caret === 'end') mf.executeCommand('moveToMathfieldEnd');
   else placeCaretAtPoint(mf, caret.x, caret.y);
+  if (session.vim === 'normal') placeVimCursor(mf, caret === 'start' || caret === 'end' ? caret : 'caret');
 }
 
 /** Opens the formula at `range` once the editor has drawn it. */
-function openRange(view: EditorView, range: MathRange, caret: Caret, attempt = 0): void {
+function openRange(view: EditorView, range: MathRange, caret: Caret, mode?: VimMode, attempt = 0): void {
   const current = view.state.field(mathState).ranges.find((r) => r.from === range.from);
   const dom = current && domOfRange(view, current);
-  if (dom) openMath(view, dom, caret);
-  else if (attempt < 10) requestAnimationFrame(() => openRange(view, range, caret, attempt + 1));
+  if (dom) openMath(view, dom, caret, mode);
+  else if (attempt < 10) requestAnimationFrame(() => openRange(view, range, caret, mode, attempt + 1));
 }
 
-function openMathAt(view: EditorView, from: number, caret: Caret): void {
+/** Opens a formula for editing, with the caret at its start or end, in vim's `mode`. */
+export function editFormula(view: EditorView, range: MathRange, caret: Caret, mode?: VimMode): void {
+  openRange(view, range, caret, mode);
+}
+
+/** The typeset formula's element in the editor. */
+export function formulaDom(view: EditorView, range: MathRange): HTMLElement | undefined {
+  return domOfRange(view, range);
+}
+
+function openMathAt(view: EditorView, from: number, caret: Caret, mode?: VimMode): void {
   const find = () => view.state.field(mathState).ranges.find((r) => r.from === from);
   const range = find();
-  if (range) openRange(view, range, caret);
+  if (range) openRange(view, range, caret, mode);
   else
     requestAnimationFrame(() => {
       const later = find();
-      if (later) openRange(view, later, caret);
+      if (later) openRange(view, later, caret, mode);
     });
 }
 
@@ -405,25 +472,30 @@ function undoInFormula(session: Editing, isRedo: boolean): void {
     view.focus();
     return;
   }
-  const position = mf.position;
+  const position = Math.min(...mf.selection.ranges[0]);
   session.reloading = true;
   const align = session.block && getSettings().alignAtEquals;
   mf.value = editorValue(range.latex, range.display, align);
   session.fullSize = getSettings().fullSizeFractions;
+  // As if opened afresh from the note: until changed again, the note's text
+  // is left as it is (writing it anew would lose what there is to redo).
   session.openedText = view.state.sliceDoc(range.latexFrom, range.latexTo);
   session.openedValue = comparable(mf);
+  session.changed = false;
   session.linedUp = isLinedUp(mf);
   session.reloading = false;
   mf.position = Math.min(position, mf.lastOffset);
+  if (session.vim === 'normal') placeVimCursor(mf, 'caret');
   session.beforeNewLine = session.afterNewLine = undefined;
 }
 
 /**
  * Stops editing the formula and shows it typeset again; a formula left empty
  * is removed. With a direction, the cursor goes back into the note's text on
- * that side of the formula.
+ * that side of the formula; `'here'` (vim's normal mode) puts it on the
+ * formula. With vim mode on, the text is left in the formula's vim mode.
  */
-function closeMath(session: Editing, move?: Direction): void {
+function closeMath(session: Editing, move?: Direction | 'here', acrossLines = false): void {
   if (editing !== session) return;
   writeBack(session);
   editing = null;
@@ -431,12 +503,18 @@ function closeMath(session: Editing, move?: Direction): void {
   const range = rangeOfDom(view, dom);
   const empty = currentLatex(session) === '';
   if (dom.isConnected) paintStatic(dom, empty ? '' : (range?.latex ?? ''), session.display);
-  if (!range) {
-    if (move) view.focus();
-    return;
+  if (range) {
+    if (empty) removeMath(view, range, move !== undefined);
+    else if (move && session.vim === 'normal') placeNormalCursor(view, range, move, acrossLines);
+    else if (move) placeCursorBeside(view, range, move === 'here' ? 'forward' : move);
+  } else if (move) {
+    view.focus();
   }
-  if (empty) removeMath(view, range, move !== undefined);
-  else if (move) placeCursorBeside(view, range, move);
+  if (session.vim) {
+    setTextVimMode(view, session.vim);
+    if (session.vim === 'normal' && move) placeNormalCursorOnCharacter(view);
+    showFormulaMode(view, null);
+  }
 }
 
 function removeMath(view: EditorView, range: MathRange, focus: boolean): void {
@@ -485,6 +563,164 @@ function placeCursorBeside(view: EditorView, range: MathRange, direction: Direct
   view.focus();
 }
 
+// ---------------------------------------------------------------------------
+// Vim mode
+
+/**
+ * Puts the formula in vim's `mode`. Going to normal mode from insert mode,
+ * vim's cursor goes on the symbol before the caret.
+ */
+function setFormulaMode(session: Editing, mode: VimMode, placeCursor = false): void {
+  session.vim = mode;
+  session.pending.keys = '';
+  showNormalCursor(session.mf, mode === 'normal');
+  if (mode === 'normal' && placeCursor) placeVimCursor(session.mf, 'before');
+  showFormulaMode(session.view, mode);
+}
+
+/**
+ * In normal mode vim's cursor is always on a symbol. After something that
+ * leaves just a caret (a click, or a key such as ⌘⌫), it goes on the symbol
+ * there. A selection made with the mouse or Shift is left as it is.
+ */
+function keepNormalCursor(session: Editing): void {
+  if (editing === session && session.vim === 'normal' && session.mf.selectionIsCollapsed) {
+    placeVimCursor(session.mf, 'caret');
+  }
+}
+
+/**
+ * Where vim's normal-mode cursor goes on leaving a formula that way, or null
+ * if there is nowhere to go, as at the end of a line for `l`. Moving across
+ * lines is up and down, or `w` and `b` with `acrossLines`.
+ */
+function normalCursorBeside(state: EditorState, range: MathRange, way: Direction, acrossLines: boolean): number | null {
+  const { doc } = state;
+  const first = doc.lineAt(range.from);
+  const last = doc.lineAt(range.to);
+  switch (way) {
+    case 'forward': {
+      if (!range.block && range.to < last.to) {
+        // w goes on to the next word; l to just after the formula.
+        const rest = doc.sliceString(range.to, last.to);
+        const spaces = acrossLines ? rest.length - rest.trimStart().length : 0;
+        if (spaces < rest.length) return normalPosition(state, range.to + spaces);
+      }
+      if (!acrossLines || last.number === doc.lines) return null;
+      const next = doc.line(last.number + 1);
+      return normalPosition(state, next.from + next.text.length - next.text.trimStart().length);
+    }
+    case 'backward': {
+      if (!range.block && range.from > first.from) return normalPosition(state, range.from - 1);
+      if (!acrossLines || first.number === 1) return null;
+      return normalPosition(state, doc.line(first.number - 1).to);
+    }
+    case 'upward':
+    case 'downward': {
+      const down = way === 'downward';
+      const line = down ? last : first;
+      if (down ? line.number === doc.lines : line.number === 1) return null;
+      const target = doc.line(line.number + (down ? 1 : -1));
+      const column = range.block ? 0 : range.from - first.from;
+      return normalPosition(state, target.from + Math.min(column, target.length));
+    }
+  }
+}
+
+/**
+ * A place for vim's normal-mode cursor: on a character rather than after the
+ * last one of a line, and on a formula rather than inside its LaTeX.
+ */
+function normalPosition(state: EditorState, pos: number): number {
+  const line = state.doc.lineAt(pos);
+  const at = pos === line.to && line.length > 0 ? pos - 1 : pos;
+  const inside = state.field(mathState).ranges.find((r) => r.from < at && at < r.to);
+  return inside ? inside.from : at;
+}
+
+function placeNormalCursor(view: EditorView, range: MathRange, move: Direction | 'here', acrossLines: boolean): void {
+  const pos = move === 'here' ? range.from : (normalCursorBeside(view.state, range, move, acrossLines) ?? range.from);
+  view.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
+  view.focus();
+}
+
+/** After a formula is removed, vim's normal-mode cursor may be left past the end of a line. */
+function placeNormalCursorOnCharacter(view: EditorView): void {
+  const { head } = view.state.selection.main;
+  const pos = normalPosition(view.state, head);
+  if (pos !== head) view.dispatch({ selection: { anchor: pos }, userEvent: 'select' });
+}
+
+/**
+ * A key in vim's normal mode in a formula. Returns false for keys that are
+ * handled as without vim mode, such as ⌘Z.
+ */
+function onNormalKey(session: Editing, event: KeyboardEvent): boolean {
+  let action: NormalAction;
+  session.busy = true;
+  try {
+    action = normalModeKey(session.mf, event, session.pending);
+  } finally {
+    session.busy = false;
+  }
+  if (action.type === 'pass') return false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const { view } = session;
+  switch (action.type) {
+    case 'done':
+      if (action.changed) {
+        session.beforeNewLine = session.afterNewLine = undefined;
+        writeBack(session, true);
+      }
+      break;
+    case 'insert':
+      setFormulaMode(session, 'insert');
+      break;
+    case 'leave': {
+      const range = rangeOfDom(view, session.dom);
+      // Nowhere to go that way, as with l at the end of a line: stay.
+      if (range && action.way && normalCursorBeside(view.state, range, action.way, !!action.acrossLines) === null) break;
+      closeMath(session, action.way ?? 'here', action.acrossLines);
+      break;
+    }
+    case 'undo':
+      undoInFormula(session, action.redo);
+      break;
+    case 'newLine':
+      openMathLine(session, action.above);
+      break;
+    case 'text':
+      closeMath(session, 'here');
+      typeInText(view, action.keys);
+      break;
+  }
+  if (editing === session) showFormulaMode(view, session.vim ?? null, session.pending.keys);
+  return true;
+}
+
+/**
+ * Vim's `o` and `O`: in a formula on lines of its own, a new line of math
+ * below or above, in insert mode. In a formula within text, a new line of
+ * text, as in the text.
+ */
+function openMathLine(session: Editing, above: boolean): void {
+  const { mf, view } = session;
+  if (!session.block) {
+    closeMath(session, 'here');
+    typeInText(view, [above ? 'O' : 'o']);
+    return;
+  }
+  moveToLineEdge(mf, !above);
+  if (!addMathLine(session)) return;
+  if (above) moveToAdjacentLine(mf, false);
+  setFormulaMode(session, 'insert');
+}
+
+function isEscape(event: KeyboardEvent): boolean {
+  return event.key === 'Escape' || (event.key === '[' && event.ctrlKey && !event.metaKey && !event.altKey);
+}
+
 function onMathKey(session: Editing, event: KeyboardEvent): void {
   session.key = event;
   // While a \command is being typed, keys such as Enter, Esc and the arrows
@@ -502,6 +738,16 @@ function onMathKey(session: Editing, event: KeyboardEvent): void {
     event.preventDefault();
     event.stopImmediatePropagation();
   };
+  // Vim mode: Esc goes from insert mode to normal mode, which has keys of its own.
+  if (session.vim === 'normal') {
+    if (onNormalKey(session, event)) return;
+    setTimeout(() => keepNormalCursor(session));
+  }
+  if (session.vim === 'insert' && isEscape(event)) {
+    stop();
+    setFormulaMode(session, 'normal', true);
+    return;
+  }
 
   switch (event.key) {
     case 'Escape':
@@ -597,20 +843,24 @@ function newLineOrLeave(session: Editing): void {
     closeMath(session, 'forward');
     return;
   }
+  if (!addMathLine(session)) closeMath(session, 'forward');
+}
+
+/** Starts a new line of math after the caret's line. Returns false if none could be added. */
+function addMathLine(session: Editing): boolean {
+  const { mf } = session;
   const before = mf.getValue();
   if (getSettings().alignAtEquals && !hasSeveralLines(mf)) {
     splitIntoLinedUpLines(mf);
     session.linedUp = true;
   } else {
     skipEmptyPartsToLineEnd(mf);
-    if (!addLine(mf)) {
-      closeMath(session, 'forward');
-      return;
-    }
+    if (!addLine(mf)) return false;
   }
   session.beforeNewLine = before;
   session.afterNewLine = mf.getValue();
   writeBack(session, true);
+  return true;
 }
 
 /**
@@ -640,7 +890,7 @@ export function insertInlineMath(view: EditorView, from: number, to: number): vo
     selection: { anchor: from },
     userEvent: 'input.type.math',
   });
-  openMathAt(view, from, 'end');
+  openMathAt(view, from, 'end', 'insert');
 }
 
 /** Starts a formula on lines of its own. */
@@ -658,7 +908,7 @@ export function insertDisplayMath(view: EditorView, from: number, to: number, la
     selection: { anchor: start + lead.length },
     userEvent: 'input.type.math',
   });
-  openMathAt(view, lead ? start + 1 : line.from, 'end');
+  openMathAt(view, lead ? start + 1 : line.from, 'end', 'insert');
 }
 
 /** Moves the cursor into a formula next to it, if the key would cross one. */

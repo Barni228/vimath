@@ -5,9 +5,11 @@ import { Compartment, EditorState, Prec } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
 import { EditorView, drawSelection, dropCursor, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
+import { getSettings } from '../settings';
 import { markdownMath, mathTags } from './markdown-math';
 import { mathEditing } from './math-widgets';
 import { noteSelection } from './selection';
+import { vimMode } from './vim';
 
 // How a note's Markdown looks: headings large, bold bold, and the Markdown
 // marks themselves (`#`, `**`, `-`) faded.
@@ -75,6 +77,11 @@ const noteTheme = EditorView.theme({
   '.cm-noteSelection': { background: 'var(--selection)' },
   '&:not(.cm-focused) .cm-noteSelection': { background: 'var(--selection-unfocused)' },
   '.cm-placeholder': { color: 'var(--faint)' },
+  // Vim mode's status line, and its prompt for `:` and `/`
+  '.cm-panels': { backgroundColor: 'var(--bg)', color: 'var(--muted)' },
+  '.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
+  '.cm-vim-panel': { fontFamily: 'var(--mono)', fontSize: '12px', padding: '3px 12px', minHeight: '1.6em' },
+  '.cm-vim-panel input': { color: 'var(--text)', fontFamily: 'var(--mono)', fontSize: '12px' },
 });
 
 /** Everything a note's editor needs; one state per note keeps its own undo. */
@@ -82,6 +89,8 @@ export function createNoteState(content: string, onChange: (content: string) => 
   return EditorState.create({
     doc: content,
     extensions: [
+      // Vim's keys, if on, come before every other keymap.
+      vimMode(getSettings().vimMode),
       history(),
       drawSelection(),
       noteSelection(),

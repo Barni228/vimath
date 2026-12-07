@@ -1,4 +1,5 @@
 import type { MathfieldElement } from 'mathlive';
+import { inkBoxes } from './mathfield';
 
 // Selections in a formula, as in MathQuill or Word's equation editor: within
 // a numerator a selection stays in the numerator, and once it reaches out of
@@ -8,7 +9,7 @@ import type { MathfieldElement } from 'mathlive';
 // always side-by-side pieces of one line, drawn as one box per line.
 
 /** How deep in the formula a caret position is: 0 on a line itself, 1 in a numerator, and so on. */
-function depthAt(mf: MathfieldElement, position: number): number {
+export function depthAt(mf: MathfieldElement, position: number): number {
   return mf.getElementInfo(position)?.depth ?? 0;
 }
 
@@ -20,7 +21,7 @@ function partStart(mf: MathfieldElement, position: number): number {
 }
 
 /** The caret position just outside the fraction, root or the like that `position` is in. */
-function outside(mf: MathfieldElement, position: number, forward: boolean): number {
+export function outside(mf: MathfieldElement, position: number, forward: boolean): number {
   const depth = depthAt(mf, position);
   mf.position = position;
   for (let i = 0; i < 16; i++) {
@@ -71,6 +72,93 @@ export function wholeParts(mf: MathfieldElement, anchor: number, head: number, m
   return [a, h];
 }
 
+// Vim's normal mode in a formula keeps a selection of exactly the symbol
+// under its cursor, set with selectExactly; and it moves the caret about to
+// find its way (quietly), which is not the reader's selection changing.
+let exact = false;
+let quiet = 0;
+
+interface Layer {
+  layer: HTMLElement;
+  redraw: () => void;
+}
+const layers = new WeakMap<MathfieldElement, Layer>();
+
+/**
+ * Selects `from` to `to` as given, not widened to whole parts (or puts the
+ * caret at `from`). It is drawn again even if it was already there: the
+ * formula editor tells nothing then, and a probe may have left it there.
+ */
+export function selectExactly(mf: MathfieldElement, from: number, to: number): void {
+  exact = true;
+  try {
+    if (from === to) mf.position = from;
+    else mf.selection = { ranges: [[from, to]], direction: 'forward' };
+  } finally {
+    exact = false;
+  }
+  layers.get(mf)?.redraw();
+}
+
+/** Runs `probe`, which moves the caret about, without the selection being redrawn or widened. */
+export function quietly<T>(probe: () => T): T {
+  quiet++;
+  try {
+    return probe();
+  } finally {
+    quiet--;
+  }
+}
+
+/**
+ * Draws the selection as vim's cursor (in its color, and as a small box in
+ * an empty part, such as an empty numerator), or as a selection again.
+ */
+export function showSelectionAsCursor(mf: MathfieldElement, cursor: boolean): void {
+  const drawn = layers.get(mf);
+  if (!drawn) return;
+  drawn.layer.classList.toggle('vim-cursor', cursor);
+  drawn.redraw();
+}
+
+// Symbols drawn taller than the box the formula editor gives them: tall
+// bars (as in `\Big|`) and brackets, root signs, integrals and sums. And the
+// characters they are drawn with.
+const TALL_SYMBOL =
+  /^\\(?:left|right|[bB]igg?[lrm]?|sqrt|i+nt|oint|sum|prod|coprod|big(?:cup|cap|vee|wedge|oplus|otimes|odot|sqcup))(?![a-zA-Z])/;
+const TALL_PIECES = /^[|∣‖∥()[\]{}⟨⟩⌊⌋⌈⌉√∫∬∭∮∯∰∑∏∐⋃⋂⋁⋀⨀⨁⨂⨆\u239b-\u23b3\u23d0]+$/;
+
+/**
+ * A tall symbol's box, grown to take in what it draws: the pieces of a bar,
+ * bracket, root sign or integral whose middle is over its box and that reach
+ * into it.
+ */
+function withInk(box: DOMRect, ink: DOMRect[]): DOMRect {
+  let { left, top, right, bottom } = box;
+  for (const glyph of ink) {
+    const middle = (glyph.left + glyph.right) / 2;
+    if (middle < box.left || middle > box.right || glyph.bottom <= box.top || glyph.top >= box.bottom) continue;
+    left = Math.min(left, glyph.left);
+    top = Math.min(top, glyph.top);
+    right = Math.max(right, glyph.right);
+    bottom = Math.max(bottom, glyph.bottom);
+  }
+  return new DOMRect(left, top, right - left, bottom - top);
+}
+
+/** A box where an empty part of the formula is, as big as a small symbol. */
+function emptyPartBox(mf: MathfieldElement): DOMRect | undefined {
+  const bounds = mf.getElementInfo(mf.position)?.bounds;
+  if (!bounds) return undefined;
+  const size = parseFloat(getComputedStyle(mf).fontSize) || 16;
+  const width = Math.max(bounds.width, size * 0.45);
+  const height = Math.max(bounds.height, size * 0.7);
+  // Over a box with no width (an empty line), from where the line starts.
+  const x = bounds.width > 0 ? bounds.left + bounds.width / 2 - width / 2 : bounds.left;
+  const y = bounds.top + bounds.height / 2 - height / 2;
+  return new DOMRect(x, y, width, height);
+}
+
 /**
  * Sets up whole-part selections in a formula editor placed in `host`, drawn
  * as one box per line behind the formula in place of a box per symbol.
@@ -83,26 +171,49 @@ export function setUpSelection(mf: MathfieldElement, host: HTMLElement): void {
 
   const draw = () => {
     if (!layer.isConnected) return;
-    const boxes: DOMRect[] = [];
+    const boxes: { box: DOMRect; depth: number }[] = [];
+    let ink: DOMRect[] | undefined;
     for (const [from, to] of mf.selection.ranges) {
       for (let offset = Math.min(from, to) + 1; offset <= Math.max(from, to); offset++) {
-        const bounds = mf.getElementInfo(offset)?.bounds;
-        if (bounds && bounds.width + bounds.height > 0) boxes.push(bounds);
+        const info = mf.getElementInfo(offset);
+        const bounds = info?.bounds;
+        if (!info || !bounds || bounds.width + bounds.height <= 0) continue;
+        let box = bounds;
+        if (info.latex && TALL_SYMBOL.test(info.latex)) {
+          ink ??= mf.shadowRoot ? inkBoxes(mf.shadowRoot.querySelector('.ML__latex') ?? mf.shadowRoot, TALL_PIECES) : [];
+          box = withInk(bounds, ink);
+        }
+        boxes.push({ box, depth: info.depth ?? 0 });
       }
     }
-    // One box per line: boxes that overlap from top to bottom are a line.
-    // (Lines can touch, a fraction's foot on the next line's head, by a pixel.)
+    if (boxes.length === 0 && layer.classList.contains('vim-cursor')) {
+      const box = emptyPartBox(mf);
+      if (box) boxes.push({ box, depth: 0 });
+    }
+    // One box per line of math. The symbols on the line itself that overlap
+    // from top to bottom are a line (lines can touch, a fraction's foot on
+    // the next line's head, by a pixel). Limits, exponents and the like then
+    // go with the line nearest them, though they reach above or below it.
     const lines: { left: number; right: number; top: number; bottom: number }[] = [];
-    for (const box of boxes.sort((a, b) => a.top - b.top)) {
+    const grow = (line: (typeof lines)[number], box: DOMRect) => {
+      line.left = Math.min(line.left, box.left);
+      line.right = Math.max(line.right, box.right);
+      line.top = Math.min(line.top, box.top);
+      line.bottom = Math.max(line.bottom, box.bottom);
+    };
+    const level = Math.min(...boxes.map((b) => b.depth));
+    for (const { box } of boxes.filter((b) => b.depth === level).sort((a, b) => a.box.top - b.box.top)) {
       const line = lines.find((l) => Math.min(box.bottom, l.bottom) - Math.max(box.top, l.top) > 3);
-      if (line) {
-        line.left = Math.min(line.left, box.left);
-        line.right = Math.max(line.right, box.right);
-        line.top = Math.min(line.top, box.top);
-        line.bottom = Math.max(line.bottom, box.bottom);
-      } else {
-        lines.push({ left: box.left, right: box.right, top: box.top, bottom: box.bottom });
-      }
+      if (line) grow(line, box);
+      else lines.push({ left: box.left, right: box.right, top: box.top, bottom: box.bottom });
+    }
+    const lineSpans = lines.map((l) => ({ top: l.top, bottom: l.bottom }));
+    for (const { box } of boxes.filter((b) => b.depth > level)) {
+      const middle = (box.top + box.bottom) / 2;
+      const distance = (i: number) => Math.max(lineSpans[i].top - middle, middle - lineSpans[i].bottom, 0);
+      let nearest = 0;
+      for (let i = 1; i < lines.length; i++) if (distance(i) < distance(nearest)) nearest = i;
+      grow(lines[nearest], box);
     }
     // A pixel of room around each line; lines that then overlap meet halfway.
     for (const line of lines) {
@@ -133,11 +244,16 @@ export function setUpSelection(mf: MathfieldElement, host: HTMLElement): void {
     draw();
     requestAnimationFrame(draw);
   };
+  layers.set(mf, { layer, redraw });
 
   let adjusting = false;
   let lastHead = mf.position;
   mf.addEventListener('selection-change', () => {
-    if (adjusting) return;
+    if (adjusting || quiet > 0) return;
+    if (exact) {
+      lastHead = mf.selection.ranges[0][1];
+      return;
+    }
     const { ranges, direction } = mf.selection;
     const [from, to] = ranges[0];
     if (ranges.length === 1 && from !== to) {
