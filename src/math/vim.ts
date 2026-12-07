@@ -2,9 +2,12 @@ import type { MathfieldElement } from 'mathlive';
 import { formatDisplayLatex, formatInlineLatex, formulaFromNote, formulaLines, linesAsFormula, linesAsStored } from './latex';
 import { isLinedUp, moveToLineEdge, setFormulaValue } from './mathfield';
 import {
+  SCRIPTS,
+  afterScripts,
   caretBox,
   depthAt,
   outside,
+  partEdge,
   quietly,
   remembered,
   selectExactly,
@@ -72,6 +75,7 @@ export type NormalAction =
   /** Keys for vim in the note's text, such as `G` or `/`. */
   | { type: 'text'; keys: string[] };
 
+/** What a vim register holds: text, and whether it is whole lines. */
 export interface RegisterText {
   text: string;
   linewise: boolean;
@@ -85,13 +89,17 @@ export interface FormulaContext {
   lineUp: boolean;
   /** Vim's registers, shared with the note's text. */
   readRegister(name: string | undefined): RegisterText | null;
-  writeRegister(name: string | undefined, operator: 'yank' | 'delete' | 'change', value: RegisterText): void;
+  writeRegister(name: string | undefined, operation: Operation, value: RegisterText): void;
   /** LaTeX from the formula editor as the note keeps it (fractions as `\frac`), and back. */
   stored(latex: string): string;
   editable(latex: string): string;
 }
 
 type Operator = 'd' | 'c' | 'y';
+
+/** What an operator does, as vim's registers know it. */
+export type Operation = 'delete' | 'change' | 'yank';
+const OPERATIONS: Record<Operator, Operation> = { d: 'delete', c: 'change', y: 'yank' };
 
 /** Normal mode's state between keys: what has been typed of a command, and visual mode. */
 export class NormalState {
@@ -149,15 +157,6 @@ const NAMED_KEYS = new Set([
 // What depends only on the formula (not on where it is drawn) is kept until
 // it changes: `remembered`.
 
-/** The caret position at the start or end of the part (numerator, line…) that `p` is in. */
-function partEdge(mf: MathfieldElement, p: number, end: boolean): number {
-  return remembered(mf, `partEdge ${p} ${end}`, () => {
-    mf.position = p;
-    mf.executeCommand(end ? 'moveToGroupEnd' : 'moveToGroupStart');
-    return mf.position;
-  });
-}
-
 /** The caret position at the start or end of the line of math that `p` is on. */
 function lineEdge(mf: MathfieldElement, p: number, end: boolean): number {
   mf.position = p;
@@ -175,7 +174,7 @@ function symbolEnd(mf: MathfieldElement, p: number): number | null {
 function isStop(mf: MathfieldElement, p: number): boolean {
   return remembered(mf, `isStop ${p}`, () => {
     const end = symbolEnd(mf, p);
-    if (end !== null) return !/^\s*[_^]/.test(mf.getValue(p, end));
+    if (end !== null) return !SCRIPTS.test(mf.getValue(p, end));
     // The end of a part with something in it.
     if (partEdge(mf, p, false) !== p) return false;
     // An empty part: of a fraction, root or the like, or the whole formula.
@@ -210,25 +209,19 @@ function step(mf: MathfieldElement, q: number, forward: boolean): number | null 
   });
 }
 
-function nextStop(mf: MathfieldElement, p: number): number | null {
-  return remembered(mf, `nextStop ${p}`, () => {
+/** The next (or previous) stop after caret `p` in reading order, or null at the end. */
+function adjacentStop(mf: MathfieldElement, p: number, forward: boolean): number | null {
+  return remembered(mf, `adjacentStop ${p} ${forward}`, () => {
     let q: number | null = p;
-    for (let i = 0; i < 1000 && (q = step(mf, q, true)) !== null; i++) {
+    for (let i = 0; i < 1000 && (q = step(mf, q, forward)) !== null; i++) {
       if (isStop(mf, q)) return q;
     }
     return null;
   });
 }
 
-function previousStop(mf: MathfieldElement, p: number): number | null {
-  return remembered(mf, `previousStop ${p}`, () => {
-    let q: number | null = p;
-    for (let i = 0; i < 1000 && (q = step(mf, q, false)) !== null; i++) {
-      if (isStop(mf, q)) return q;
-    }
-    return null;
-  });
-}
+const nextStop = (mf: MathfieldElement, p: number) => adjacentStop(mf, p, true);
+const previousStop = (mf: MathfieldElement, p: number) => adjacentStop(mf, p, false);
 
 /** The stop for a caret position: the symbol after it, or else the one before it. */
 function stopAt(mf: MathfieldElement, caret: number): number | null {
@@ -653,10 +646,7 @@ const isTextObject = (key: string) => /^[ia][\s\S]$/.test(key);
 
 /** A span taken whole, ending after the exponent or subscript of what it ends with, as in (x+1)². */
 function withScripts(mf: MathfieldElement, [from, to]: Span): Span {
-  if (to < mf.lastOffset && depthAt(mf, to + 1) > depthAt(mf, to) && /^\s*[_^]/.test(mf.getValue(to, mf.lastOffset))) {
-    return [from, outside(mf, to + 1, true)];
-  }
-  return [from, to];
+  return [from, afterScripts(mf, to)];
 }
 
 /** The first and last stops of a span at its outermost depth, for visual mode; null if it is empty. */
@@ -774,16 +764,32 @@ function selectStop(mf: MathfieldElement, stop: number): void {
 }
 
 /**
- * Puts vim's cursor in a formula on entering normal mode: on its first or
- * last symbol, the one at the caret (after a click), or the one before the
- * caret (Esc from insert mode, as in vim the cursor steps back onto what
- * was typed last). At the start of a line of math, or of a numerator or the
- * like, Esc stays on its first symbol, as vim's does at the start of a line.
+ * The stop of the symbol a click at `x` was on, which put the caret at
+ * `caret`: a click on the right half of a symbol puts the caret after it,
+ * where the symbol after the caret is the next one.
  */
-export function placeVimCursor(mf: MathfieldElement, where: 'start' | 'end' | 'caret' | 'before'): void {
+function stopClicked(mf: MathfieldElement, caret: number, x: number): number | null {
+  const before = previousStop(mf, caret);
+  if (before !== null && symbolEnd(mf, before) === caret) {
+    const box = mf.getElementInfo(caret)?.bounds;
+    if (box && x <= box.right) return before;
+  }
+  return stopAt(mf, caret);
+}
+
+/**
+ * Puts vim's cursor in a formula on entering normal mode: on its first or
+ * last symbol, the one at the caret, the one clicked (at `x`, which put the
+ * caret there), or the one before the caret (Esc from insert mode, as in vim
+ * the cursor steps back onto what was typed last). At the start of a line of
+ * math, or of a numerator or the like, Esc stays on its first symbol, as
+ * vim's does at the start of a line.
+ */
+export function placeVimCursor(mf: MathfieldElement, where: 'start' | 'end' | 'caret' | 'before' | { x: number }): void {
   const stop = quietly(mf, () => {
     const [from, to] = mf.selection.ranges[0];
     const caret = Math.min(from, to);
+    if (typeof where === 'object') return stopClicked(mf, caret, where.x);
     switch (where) {
       case 'start':
         return firstStop(mf);
@@ -1072,7 +1078,7 @@ function operatorRange(mf: MathfieldElement, here: number, move: Motion): [numbe
  */
 function deleteSymbols(mf: MathfieldElement, from: number, to: number, keepScripts: boolean): void {
   let keep = depthAt(mf, from) > 0 && partEdge(mf, from, false) === from && partEdge(mf, from, true) === to;
-  if (keep && !keepScripts) keep = !/^\s*[_^]/.test(mf.getValue(outside(mf, from, false), outside(mf, from, true)));
+  if (keep && !keepScripts) keep = !SCRIPTS.test(mf.getValue(outside(mf, from, false), outside(mf, from, true)));
   mf.selection = { ranges: [[from, to]], direction: 'forward' };
   if (keep) mf.insert('', { insertionMode: 'replaceSelection', selectionMode: 'after' });
   else mf.executeCommand('deleteForward');
@@ -1092,7 +1098,7 @@ function operateOnSymbols(
   keepScripts = operator === 'c',
 ): Outcome {
   const taken = symbolsAsRegister(mf, from, to, context);
-  if (taken) context.writeRegister(register, operator === 'y' ? 'yank' : operator === 'd' ? 'delete' : 'change', taken);
+  if (taken) context.writeRegister(register, OPERATIONS[operator], taken);
   if (operator === 'y') return { action: { type: 'done' }, stop: stopAt(mf, from) };
   deleteSymbols(mf, from, to, keepScripts);
   if (operator === 'c') return { action: { type: 'insert', changed: true }, caret: from };
@@ -1112,8 +1118,7 @@ function operateOnLines(
   const plain = formulaLines(mf.getValue('latex-without-placeholders'));
   last = Math.min(last, lines.length - 1);
   if (first < 0 || first > last) return { action: { type: 'done' } };
-  const operation = operator === 'y' ? 'yank' : operator === 'd' ? 'delete' : 'change';
-  context.writeRegister(register, operation, linesAsRegister(plain.slice(first, last + 1), context));
+  context.writeRegister(register, OPERATIONS[operator], linesAsRegister(plain.slice(first, last + 1), context));
   if (operator === 'y') return { action: { type: 'done' }, stop: firstStopOnLine(mf, first) };
   const wasLinedUp = isLinedUp(mf);
   // `c` leaves one empty line to type on; `d` takes the lines away.
@@ -1127,11 +1132,26 @@ function operateOnLines(
   return { action: { type: 'done', changed: true, relined: true }, stop: firstStopOnLine(mf, line) };
 }
 
+/** What a register holds, as LaTeX for the formula editor. */
+function registerLatex(held: RegisterText, context: FormulaContext): string {
+  return context.editable(formulaFromNote(held.text));
+}
+
+/**
+ * Puts LaTeX in the formula at caret `at`, as one line. Returns the stop of
+ * the last symbol put, where vim's cursor goes.
+ */
+function putSymbols(mf: MathfieldElement, at: number, latex: string): number | null {
+  mf.position = at;
+  mf.insert(formulaLines(latex).join(' '), { format: 'latex', selectionMode: 'after', insertionMode: 'replaceSelection' });
+  return previousStop(mf, mf.position) ?? stopAt(mf, mf.position);
+}
+
 /** Puts what a register holds after (or before) the cursor's symbol: `p` and `P`. */
 function put(mf: MathfieldElement, here: number, before: boolean, register: string | undefined, context: FormulaContext): Outcome {
   const held = context.readRegister(register);
   if (!held) return { action: { type: 'done' }, stop: here };
-  const latex = context.editable(formulaFromNote(held.text));
+  const latex = registerLatex(held, context);
   if (held.linewise && context.block) {
     // Whole lines, as lines of math below (or above) the cursor's line.
     const lines = formulaLines(mf.getValue());
@@ -1142,23 +1162,46 @@ function put(mf: MathfieldElement, here: number, before: boolean, register: stri
     return { action: { type: 'done', changed: true, relined: true }, stop: firstStopOnLine(mf, at) };
   }
   const caret = before ? here : (symbolEnd(mf, here) ?? here);
-  mf.position = caret;
-  mf.insert(formulaLines(latex).join(' '), { format: 'latex', selectionMode: 'after', insertionMode: 'replaceSelection' });
-  // On the last symbol put, as in vim.
-  return { action: { type: 'done', changed: true }, stop: previousStop(mf, mf.position) ?? stopAt(mf, mf.position) };
+  return { action: { type: 'done', changed: true }, stop: putSymbols(mf, caret, latex) };
 }
+
+// What typing a key puts in a formula, as the formula editor types it: the
+// characters LaTeX keeps for itself are written as commands. `^`, `_` and
+// the space bar type no symbol (they move into an exponent, a subscript, or
+// on), so `r` with one of them changes nothing.
+const TYPED_AS: Record<string, string> = {
+  '{': '\\lbrace',
+  '}': '\\rbrace',
+  '&': '\\&',
+  '#': '\\#',
+  $: '\\$',
+  '%': '\\%',
+  '~': '\\~',
+  '\\': '\\backslash',
+};
+const TYPES_NO_SYMBOL = new Set(['^', '_', ' ']);
 
 /** `r` and a key: the symbol under the cursor becomes what the key types. */
 function replaceSymbol(mf: MathfieldElement, key: string, state: NormalState): Outcome {
   state.clear();
   const here = currentStop(mf);
-  if (here === null || key.length !== 1) return { action: { type: 'done' } };
+  if (here === null || key.length !== 1 || TYPES_NO_SYMBOL.has(key)) return { action: { type: 'done' } };
   const end = symbolEnd(mf, here);
   if (end !== null) deleteSymbols(mf, here, end, true);
   mf.position = here;
-  mf.insert(key, { format: 'latex', selectionMode: 'after' });
+  mf.insert(TYPED_AS[key] ?? key, { format: 'latex', selectionMode: 'after' });
   return { action: { type: 'done', changed: true }, stop: stopAt(mf, here) };
 }
+
+/** Keys short for an operator and a motion. */
+const SHORTCUTS = new Map<string, [Operator, string]>([
+  ['x', ['d', 'l']],
+  ['Delete', ['d', 'l']],
+  ['X', ['d', 'h']],
+  ['s', ['c', 'l']],
+  ['D', ['d', '$']],
+  ['C', ['c', '$']],
+]);
 
 function command(mf: MathfieldElement, key: string, state: NormalState, context: FormulaContext): Outcome {
   const done = (stop: number | null, changed = false): Outcome => ({ action: { type: 'done', changed }, stop });
@@ -1193,38 +1236,25 @@ function command(mf: MathfieldElement, key: string, state: NormalState, context:
     return range ? operateOnSymbols(mf, operator, range, register, context) : done(here);
   }
 
-  // Short for an operator and a motion.
-  const shortcut: Record<string, [Operator, string]> = {
-    x: ['d', 'l'],
-    Delete: ['d', 'l'],
-    X: ['d', 'h'],
-    s: ['c', 'l'],
-    D: ['d', '$'],
-    C: ['c', '$'],
-  };
-  if (key in shortcut) {
-    const [op, motionKey] = shortcut[key];
-    const move = motion(mf, motionKey, here, motionKey === '$' ? 1 : count)!;
-    const range = operatorRange(mf, here, move);
-    const outcome = range ? operateOnSymbols(mf, op, range, register, context) : done(here);
-    state.clear();
-    return outcome;
-  }
-  if (key === 'Y' || key === 'S') {
-    const outcome = operateOnLines(mf, key === 'Y' ? 'y' : 'c', lineOf(mf, here), lineOf(mf, here) + count - 1, register, context);
-    state.clear();
-    return outcome;
-  }
   if (key === 'd' || key === 'c' || key === 'y') {
+    // Its count and register stay for the motion.
     state.operator = key;
     return { action: { type: 'done' } };
   }
-  if (key === 'p' || key === 'P') {
-    const outcome = put(mf, here, key === 'P', register, context);
-    state.clear();
-    return outcome;
-  }
   state.clear();
+
+  // Short for an operator and a motion.
+  const shortcut = SHORTCUTS.get(key);
+  if (shortcut) {
+    const [op, motionKey] = shortcut;
+    const move = motion(mf, motionKey, here, motionKey === '$' ? 1 : count)!;
+    const range = operatorRange(mf, here, move);
+    return range ? operateOnSymbols(mf, op, range, register, context) : done(here);
+  }
+  if (key === 'Y' || key === 'S') {
+    return operateOnLines(mf, key === 'Y' ? 'y' : 'c', lineOf(mf, here), lineOf(mf, here) + count - 1, register, context);
+  }
+  if (key === 'p' || key === 'P') return put(mf, here, key === 'P', register, context);
   if (key === 'v' || key === 'V') {
     state.visual = { anchor: here, head: here, lines: key === 'V' };
     state.register = register;
@@ -1291,19 +1321,13 @@ function visualCommand(mf: MathfieldElement, key: string, state: NormalState, co
     return leaveVisual(operateOnSymbols(mf, operator, visualRange(mf, visual), register, context));
   }
   if (key === 'p' || key === 'P') {
-    // What is selected is put in place of what the register holds; it goes in the register in turn.
+    // What the register holds is put in place of what is selected, which
+    // goes in the register in turn. With nothing to put, nothing changes.
     const held = context.readRegister(register);
+    if (!held) return leaveVisual({ action: { type: 'done' }, stop: visual.head });
     const range = visualRange(mf, visual);
-    const deleted = operateOnSymbols(mf, 'd', range, register, context, true);
-    if (!held) return leaveVisual(deleted);
-    const at = range[0];
-    mf.position = at;
-    mf.insert(formulaLines(context.editable(formulaFromNote(held.text))).join(' '), {
-      format: 'latex',
-      selectionMode: 'after',
-      insertionMode: 'replaceSelection',
-    });
-    return leaveVisual({ action: { type: 'done', changed: true }, stop: previousStop(mf, mf.position) ?? stopAt(mf, at) });
+    operateOnSymbols(mf, 'd', range, register, context, true);
+    return leaveVisual({ action: { type: 'done', changed: true }, stop: putSymbols(mf, range[0], registerLatex(held, context)) });
   }
   if (key === 'o' || key === 'O') {
     [visual.anchor, visual.head] = [visual.head, visual.anchor];

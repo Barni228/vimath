@@ -34,7 +34,7 @@ import {
 } from '../math/mathfield';
 import { setUpSelection } from '../math/selection';
 import { NormalState, normalModeKey, placeVimCursor, showNormalCursor } from '../math/vim';
-import type { FormulaContext, NormalAction } from '../math/vim';
+import type { FormulaContext, NormalAction, Way } from '../math/vim';
 import { getSettings } from '../settings';
 import { findMath } from './math-ranges';
 import type { MathRange } from './math-ranges';
@@ -45,7 +45,6 @@ import type { VimMode } from './vim-mode';
 // into it, swaps it for a formula editor; every change made there is written
 // straight back into the note's text as LaTeX.
 
-type Direction = 'forward' | 'backward' | 'upward' | 'downward';
 type Caret = 'start' | 'end' | { x: number; y: number };
 
 interface MathState {
@@ -382,7 +381,7 @@ function openMath(view: EditorView, dom: HTMLElement, caret: Caret, mode?: VimMo
   });
   mf.addEventListener('keydown', (event) => onMathKey(session, event), { capture: true });
   // A click in normal mode puts vim's cursor on the symbol clicked.
-  mf.addEventListener('pointerup', () => setTimeout(() => keepNormalCursor(session)));
+  mf.addEventListener('pointerup', (event) => setTimeout(() => keepNormalCursor(session, { x: event.clientX })));
   mf.addEventListener('focusout', () => {
     // Focus can move inside the formula editor itself; only close once it
     // has really gone elsewhere.
@@ -400,7 +399,7 @@ function openMath(view: EditorView, dom: HTMLElement, caret: Caret, mode?: VimMo
   if (caret === 'start') mf.executeCommand('moveToMathfieldStart');
   else if (caret === 'end') mf.executeCommand('moveToMathfieldEnd');
   else placeCaretAtPoint(mf, caret.x, caret.y);
-  if (session.vim === 'normal') placeVimCursor(mf, caret === 'start' || caret === 'end' ? caret : 'caret');
+  if (session.vim === 'normal') placeVimCursor(mf, caret);
 }
 
 /** Opens the formula at `range` once the editor has drawn it. */
@@ -514,7 +513,7 @@ function undoInFormula(session: Editing, isRedo: boolean): void {
  * that side of the formula; `'here'` (vim's normal mode) puts it on the
  * formula. With vim mode on, the text is left in the formula's vim mode.
  */
-function closeMath(session: Editing, move?: Direction | 'here', acrossLines = false): void {
+function closeMath(session: Editing, move?: Way | 'here', acrossLines = false): void {
   if (editing !== session) return;
   writeBack(session);
   editing = null;
@@ -551,7 +550,7 @@ function removeMath(view: EditorView, range: MathRange, focus: boolean): void {
   if (focus) view.focus();
 }
 
-function placeCursorBeside(view: EditorView, range: MathRange, direction: Direction): void {
+function placeCursorBeside(view: EditorView, range: MathRange, direction: Way): void {
   const { doc } = view.state;
   const after = direction === 'forward' || direction === 'downward';
   let changes: { from: number; insert: string } | undefined;
@@ -607,12 +606,13 @@ function modeLabel(session: Editing): string | null {
 
 /**
  * In normal mode vim's cursor is always on a symbol. After something that
- * leaves just a caret (a click, or a key such as ⌘⌫), it goes on the symbol
- * there. A selection made with the mouse or Shift is left as it is.
+ * leaves just a caret (a key such as ⌘⌫, or a click at `click`), it goes on
+ * the symbol there, or the one clicked. A selection made with the mouse or
+ * Shift is left as it is.
  */
-function keepNormalCursor(session: Editing): void {
+function keepNormalCursor(session: Editing, click?: { x: number }): void {
   if (editing === session && session.vim === 'normal' && !session.normal.visual && session.mf.selectionIsCollapsed) {
-    placeVimCursor(session.mf, 'caret');
+    placeVimCursor(session.mf, click ?? 'caret');
   }
 }
 
@@ -621,7 +621,7 @@ function keepNormalCursor(session: Editing): void {
  * if there is nowhere to go, as at the end of a line for `l`. Moving across
  * lines is up and down, or `w` and `b` with `acrossLines`.
  */
-function normalCursorBeside(state: EditorState, range: MathRange, way: Direction, acrossLines: boolean): number | null {
+function normalCursorBeside(state: EditorState, range: MathRange, way: Way, acrossLines: boolean): number | null {
   const { doc } = state;
   const first = doc.lineAt(range.from);
   const last = doc.lineAt(range.to);
@@ -665,7 +665,7 @@ function normalPosition(state: EditorState, pos: number): number {
   return inside ? inside.from : at;
 }
 
-function placeNormalCursor(view: EditorView, range: MathRange, move: Direction | 'here', acrossLines: boolean): void {
+function placeNormalCursor(view: EditorView, range: MathRange, move: Way | 'here', acrossLines: boolean): void {
   const pos = move === 'here' ? range.from : (normalCursorBeside(view.state, range, move, acrossLines) ?? range.from);
   view.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' });
   view.focus();

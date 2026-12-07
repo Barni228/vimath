@@ -13,11 +13,11 @@ export function depthAt(mf: MathfieldElement, position: number): number {
   return remembered(mf, `depth ${position}`, () => mf.getElementInfo(position)?.depth ?? 0);
 }
 
-/** Where the part a caret position is in (a numerator, an exponent, a line) starts. */
-function partStart(mf: MathfieldElement, position: number): number {
-  return remembered(mf, `partStart ${position}`, () => {
+/** The caret position at the start or end of the part (a numerator, an exponent, a line) that `position` is in. */
+export function partEdge(mf: MathfieldElement, position: number, end: boolean): number {
+  return remembered(mf, `partEdge ${position} ${end}`, () => {
     mf.position = position;
-    mf.executeCommand('moveToGroupStart');
+    mf.executeCommand(end ? 'moveToGroupEnd' : 'moveToGroupStart');
     return mf.position;
   });
 }
@@ -39,6 +39,18 @@ export function outside(mf: MathfieldElement, position: number, forward: boolean
   });
 }
 
+/** LaTeX that starts with an exponent or a subscript, as `^{2}` of `x^{2}`. */
+export const SCRIPTS = /^\s*[_^]/;
+
+/**
+ * The caret after the exponent and subscript of the symbol that ends at caret
+ * `end` (a letter, or a bracket pair as in (x+1)²), or `end` if it has none.
+ */
+export function afterScripts(mf: MathfieldElement, end: number): number {
+  const ownScripts = end < mf.lastOffset && depthAt(mf, end + 1) > depthAt(mf, end);
+  return ownScripts && SCRIPTS.test(mf.getValue(end, mf.lastOffset)) ? outside(mf, end + 1, true) : end;
+}
+
 /**
  * A selection from `anchor` to `head` widened to whole parts of the formula.
  * The anchor's end widens away from the head. The head's end moves on the
@@ -57,7 +69,7 @@ export function wholeParts(mf: MathfieldElement, anchor: number, head: number, m
     else if (depthH > depthA) h = outside(mf, h, headForward);
     // Same depth but different parts, such as numerator and denominator.
     // (Different lines of a formula are fine: a selection may span lines.)
-    else if (depthA > 0 && partStart(mf, a) !== partStart(mf, h)) {
+    else if (depthA > 0 && partEdge(mf, a, false) !== partEdge(mf, h, false)) {
       a = outside(mf, a, !forward);
       h = outside(mf, h, headForward);
     } else break;
@@ -67,14 +79,12 @@ export function wholeParts(mf: MathfieldElement, anchor: number, head: number, m
   // a selection takes the letter with them, and them with the letter.
   if (a !== h) {
     const start = Math.min(a, h);
-    let end = Math.max(a, h);
-    const scripts = /^\s*[_^]/;
-    const newStart = scripts.test(mf.getValue(start, end)) ? start - 1 : start;
+    const end = Math.max(a, h);
+    const newStart = SCRIPTS.test(mf.getValue(start, end)) ? start - 1 : start;
     // Only an exponent of the last symbol taken, not of the bracket pair or
     // the like that the selection ends inside, as in (x+1)².
-    const ownScripts = end < mf.lastOffset && depthAt(mf, end + 1) > depthAt(mf, end);
-    if (ownScripts && scripts.test(mf.getValue(end, mf.lastOffset))) end = outside(mf, end + 1, true);
-    [a, h] = a < h ? [newStart, end] : [end, newStart];
+    const newEnd = afterScripts(mf, end);
+    [a, h] = a < h ? [newStart, newEnd] : [newEnd, newStart];
   }
   return [a, h];
 }
@@ -211,6 +221,19 @@ export function caretBox(mf: MathfieldElement, position: number): DOMRect | unde
 }
 
 /**
+ * Puts `value` in place of `object[name]`, until the function returned puts
+ * back what was there (usually nothing of the object's own: its class's).
+ */
+function override<T extends object, K extends keyof T>(object: T, name: K, value: T[K]): () => void {
+  const own = Object.getOwnPropertyDescriptor(object, name);
+  object[name] = value;
+  return () => {
+    if (own) Object.defineProperty(object, name, own);
+    else Reflect.deleteProperty(object, name);
+  };
+}
+
+/**
  * Runs `probe`, which moves the caret about, without the selection being
  * redrawn or widened. Moves alone are not drawn or told of: after them the
  * selection is put back as it was, unnoticed. A change to the formula is
@@ -233,10 +256,6 @@ export function quietly<T>(mf: MathfieldElement, probe: () => T): T {
   const wasDirty = inner.dirty;
   let current = !wasDirty;
   let drawn = changes;
-  // The formula editor's own methods, put back after: they are its class's.
-  const patched = inner as Partial<Pick<Inner, 'scrollIntoView' | 'onSelectionDidChange'>>;
-  const ownScroll = Object.getOwnPropertyDescriptor(inner, 'scrollIntoView');
-  const ownNotify = Object.getOwnPropertyDescriptor(inner, 'onSelectionDidChange');
   const { scrollIntoView } = inner;
   const state: Probe = {
     inner,
@@ -247,18 +266,15 @@ export function quietly<T>(mf: MathfieldElement, probe: () => T): T {
       // before would no longer be where it is: not scrolled.
       const content = mf.shadowRoot?.querySelector('[part=content]');
       const unscrolled = [mf, content].filter((element): element is HTMLElement => element instanceof HTMLElement);
-      for (const element of unscrolled) {
-        element.scroll = () => {};
-        element.scrollIntoView = () => {};
-      }
+      const restore = unscrolled.flatMap((element) => [
+        override(element, 'scroll', () => {}),
+        override(element, 'scrollIntoView', () => {}),
+      ]);
       inner.dirty = true;
       try {
         scrollIntoView.call(inner);
       } finally {
-        for (const element of unscrolled) {
-          delete (element as Partial<HTMLElement>).scroll;
-          delete (element as Partial<HTMLElement>).scrollIntoView;
-        }
+        for (const undo of restore) undo();
       }
       current = true;
       drawn = model.root.changeCounter;
@@ -266,26 +282,25 @@ export function quietly<T>(mf: MathfieldElement, probe: () => T): T {
       state.redrawn = true;
     },
   };
-  inner.scrollIntoView = () => {
-    // Drawn again only when the formula has changed, as where things are
-    // drawn is then needed.
-    if (current && model.root.changeCounter === drawn) return;
-    current = true;
-    drawn = model.root.changeCounter;
-    scrollIntoView.call(inner);
-    state.caret = caretOf(mf);
-  };
-  inner.onSelectionDidChange = () => {};
+  const restore = [
+    override(inner, 'scrollIntoView', () => {
+      // Drawn again only when the formula has changed, as where things are
+      // drawn is then needed.
+      if (current && model.root.changeCounter === drawn) return;
+      current = true;
+      drawn = model.root.changeCounter;
+      scrollIntoView.call(inner);
+      state.caret = caretOf(mf);
+    }),
+    override(inner, 'onSelectionDidChange', () => {}),
+  ];
   probing.set(mf, state);
   try {
     return probe();
   } finally {
     const changed = model.root.changeCounter !== changes;
     if (!changed) model.selection = selection;
-    if (ownScroll) Object.defineProperty(inner, 'scrollIntoView', ownScroll);
-    else delete patched.scrollIntoView;
-    if (ownNotify) Object.defineProperty(inner, 'onSelectionDidChange', ownNotify);
-    else delete patched.onSelectionDidChange;
+    for (const undo of restore) undo();
     probing.delete(mf);
     if (changed) inner.onSelectionDidChange();
     // Drawn with the caret elsewhere: drawn again as it is.
@@ -358,6 +373,16 @@ interface Box {
   bottom: number;
 }
 
+/** The smallest box around both. */
+function union(a: Box, b: Box): Box {
+  return {
+    left: Math.min(a.left, b.left),
+    right: Math.max(a.right, b.right),
+    top: Math.min(a.top, b.top),
+    bottom: Math.max(a.bottom, b.bottom),
+  };
+}
+
 /** The boxes of the symbols from caret `from` to caret `to`, with how deep in the formula each is. */
 function symbolBoxes(mf: MathfieldElement, from: number, to: number): { box: DOMRect; depth: number }[] {
   const boxes: { box: DOMRect; depth: number }[] = [];
@@ -384,12 +409,7 @@ function symbolBoxes(mf: MathfieldElement, from: number, to: number): { box: DOM
  */
 function boxesAsLines(boxes: { box: DOMRect; depth: number }[]): Box[] {
   const lines: Box[] = [];
-  const grow = (line: Box, box: DOMRect) => {
-    line.left = Math.min(line.left, box.left);
-    line.right = Math.max(line.right, box.right);
-    line.top = Math.min(line.top, box.top);
-    line.bottom = Math.max(line.bottom, box.bottom);
-  };
+  const grow = (line: Box, box: DOMRect) => Object.assign(line, union(line, box));
   const level = Math.min(...boxes.map((b) => b.depth));
   for (const { box } of boxes.filter((b) => b.depth === level).sort((a, b) => a.box.top - b.box.top)) {
     const line = lines.find((l) => Math.min(box.bottom, l.bottom) - Math.max(box.top, l.top) > 3);
@@ -453,7 +473,7 @@ export function setUpSelection(mf: MathfieldElement, host: HTMLElement): void {
     let headBox: Box | undefined;
     if (head) {
       const boxes = boxesAsLines(symbolBoxes(mf, head[0], head[1]));
-      headBox = boxes.length > 0 ? boxes.reduce((a, b) => ({ left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) })) : emptyPartBox(mf, head[0]);
+      headBox = boxes.length > 0 ? boxes.reduce(union) : emptyPartBox(mf, head[0]);
     }
     const origin = host.getBoundingClientRect();
     const span = (box: Box, className = '') => {
@@ -485,15 +505,18 @@ export function setUpSelection(mf: MathfieldElement, host: HTMLElement): void {
     const { ranges, direction } = mf.selection;
     const [from, to] = ranges[0];
     if (ranges.length === 1 && from !== to) {
-      adjusting = true;
       const backward = direction === 'backward';
       const anchor = backward ? to : from;
       const head = backward ? from : to;
-      const [a, h] = quietly(mf, () => wholeParts(mf, anchor, head, Math.sign(head - lastHead)));
-      // Finding the parts moved the caret about; put the selection back, widened.
-      mf.selection = { ranges: [[Math.min(a, h), Math.max(a, h)]], direction: h < a ? 'backward' : 'forward' };
-      adjusting = false;
-      lastHead = h;
+      adjusting = true;
+      try {
+        const [a, h] = quietly(mf, () => wholeParts(mf, anchor, head, Math.sign(head - lastHead)));
+        // Finding the parts moved the caret about; put the selection back, widened.
+        mf.selection = { ranges: [[Math.min(a, h), Math.max(a, h)]], direction: h < a ? 'backward' : 'forward' };
+        lastHead = h;
+      } finally {
+        adjusting = false;
+      }
     } else {
       lastHead = from;
     }

@@ -1,6 +1,7 @@
 import { Vim, getCM } from '@replit/codemirror-vim';
 import type { CodeMirrorV } from '@replit/codemirror-vim';
 import type { EditorView } from '@codemirror/view';
+import type { Operation, RegisterText } from '../math/vim';
 
 // The note's vim mode as seen from formulas: which mode the text is in, so a
 // formula opens in the same one, and putting the text back in a mode when a
@@ -29,12 +30,6 @@ export function setTextVimMode(view: EditorView, mode: VimMode): void {
   }
 }
 
-/** What a vim register holds: text, and whether it is whole lines. */
-export interface RegisterText {
-  text: string;
-  linewise: boolean;
-}
-
 /**
  * Vim's register `name` (the unnamed one if none), shared by the text and
  * formulas. The system clipboard (`+` and `*`) is never used for formulas.
@@ -46,8 +41,8 @@ export function readRegister(name?: string): RegisterText | null {
 }
 
 /** Puts text in vim's registers, as yanking (`y`) or deleting (`d`, `c`) does. */
-export function writeRegister(name: string | undefined, operator: 'yank' | 'delete' | 'change', value: RegisterText): void {
-  Vim.getRegisterController().pushText(clipboardless(name), operator, value.text, value.linewise);
+export function writeRegister(name: string | undefined, operation: Operation, value: RegisterText): void {
+  Vim.getRegisterController().pushText(clipboardless(name), operation, value.text, value.linewise);
 }
 
 function clipboardless(name?: string): string | undefined {
