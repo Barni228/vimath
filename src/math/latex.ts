@@ -298,6 +298,44 @@ export function fullSizeFractions(latex: string): string {
   return latex.replace(/\\(frac|binom)(?![a-zA-Z])/g, '\\d$1');
 }
 
+/**
+ * The lines of a formula as the formula editor holds it: several lines as
+ * `\\displaylines{...}`, lined up (`align`) or `gathered`, each line without
+ * the `&` it is lined up at; anything else is one line.
+ */
+export function formulaLines(latex: string): string[] {
+  const text = latex.trim();
+  const lines = /^\\displaylines\s*/.exec(text);
+  const group = lines && readGroup(text, lines[0].length);
+  if (group && group.end === text.length) return tableRows(group.content).map(joinCells);
+  for (const name of ['align', 'aligned', 'gathered']) {
+    const body = environmentBody(text, name);
+    if (body !== null) return tableRows(body).map(joinCells);
+  }
+  return [text];
+}
+
+/** Lines of a formula put together again, as `formulaLines` takes them apart. */
+export function linesAsFormula(lines: string[], lineUp: boolean): string {
+  if (lines.length <= 1) return lines[0] ?? '';
+  return toEditorLatex(`\\begin{gathered}${lines.join('\\\\')}\\end{gathered}`, lineUp);
+}
+
+/** Lines of a formula as the note keeps them: one line as it is, several as `gathered`. */
+export function linesAsStored(lines: string[]): string {
+  return lines.length === 1 ? lines[0] : `\\begin{gathered}${lines.join('\\\\')}\\end{gathered}`;
+}
+
+/**
+ * The LaTeX of a formula copied from a note, as `$...$` or `$$...$$`; other
+ * text is taken as LaTeX as it is.
+ */
+export function formulaFromNote(text: string): string {
+  const trimmed = text.trim();
+  const formula = /^\$\$([\s\S]*)\$\$$/.exec(trimmed) ?? /^\$([^$]*)\$$/.exec(trimmed);
+  return (formula ? formula[1] : trimmed).trim();
+}
+
 /** Back from full-size fractions to how they are stored: `\\frac`. */
 export function standardFractions(latex: string): string {
   return latex.replace(/\\d(frac|binom)(?![a-zA-Z])/g, '\\$1');

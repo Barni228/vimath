@@ -5,7 +5,14 @@ import type { EditorState, Extension } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
 import type { DecorationSet } from '@codemirror/view';
 import type { MathfieldElement } from 'mathlive';
-import { alignedAsGathered, formatDisplayLatex, formatInlineLatex, gatheredAsAligned, standardFractions } from '../math/latex';
+import {
+  alignedAsGathered,
+  formatDisplayLatex,
+  formatInlineLatex,
+  fullSizeFractions,
+  gatheredAsAligned,
+  standardFractions,
+} from '../math/latex';
 import {
   addLine,
   deleteInLinedUpLines,
@@ -21,16 +28,17 @@ import {
   mountMathfield,
   placeCaretAtPoint,
   renderLatex,
+  setFormulaValue,
   skipEmptyPartsToLineEnd,
   splitIntoLinedUpLines,
 } from '../math/mathfield';
 import { setUpSelection } from '../math/selection';
-import { normalModeKey, placeVimCursor, showNormalCursor } from '../math/vim';
-import type { NormalAction } from '../math/vim';
+import { NormalState, normalModeKey, placeVimCursor, showNormalCursor } from '../math/vim';
+import type { FormulaContext, NormalAction } from '../math/vim';
 import { getSettings } from '../settings';
 import { findMath } from './math-ranges';
 import type { MathRange } from './math-ranges';
-import { setTextVimMode, showFormulaMode, textVimMode, typeInText } from './vim-mode';
+import { readRegister, setTextVimMode, showFormulaMode, textVimMode, typeInText, writeRegister } from './vim-mode';
 import type { VimMode } from './vim-mode';
 
 // Formulas in a note are drawn typeset. Clicking one, or moving the cursor
@@ -271,8 +279,10 @@ interface Editing {
   changed: boolean;
   /** With vim mode on, the formula's own vim mode. */
   vim?: VimMode;
-  /** Keys typed so far of a normal-mode command, such as a count. */
-  pending: { keys: string };
+  /** Normal mode's state between keys: what has been typed of a command, and visual mode. */
+  normal: NormalState;
+  /** What normal mode needs to know about this formula. */
+  context: FormulaContext;
   /** A normal-mode command is moving the caret, and handles the formula's edges itself. */
   busy?: boolean;
 }
@@ -331,7 +341,15 @@ function openMath(view: EditorView, dom: HTMLElement, caret: Caret, mode?: VimMo
     openedText: view.state.sliceDoc(range.latexFrom, range.latexTo),
     openedValue: comparable(mf),
     changed: false,
-    pending: { keys: '' },
+    normal: new NormalState(),
+    context: {
+      block: range.block,
+      lineUp: getSettings().alignAtEquals,
+      readRegister,
+      writeRegister,
+      stored: (latex) => (fullSize ? standardFractions(latex) : latex),
+      editable: (latex) => (fullSize ? fullSizeFractions(latex) : latex),
+    },
   };
   editing = session;
   const textMode = textVimMode(view);
@@ -420,9 +438,10 @@ function currentLatex(session: Editing): string {
 
 /**
  * Writes the formula being edited back into the note. Changes to whole lines
- * are `separate` steps for undo; typing is grouped as in the note's text.
+ * are `separate` steps for undo; typing is grouped as in the note's text. A
+ * change that typing follows (vim's `c`) starts a step the typing joins.
  */
-function writeBack(session: Editing, separate = false): void {
+function writeBack(session: Editing, separate: boolean | 'before' = false): void {
   if (session.reloading) return;
   const { view, dom, mf } = session;
   const range = rangeOfDom(view, dom);
@@ -433,7 +452,7 @@ function writeBack(session: Editing, separate = false): void {
   view.dispatch({
     changes: { from: range.latexFrom, to: range.latexTo, insert },
     userEvent: 'input.type.math',
-    annotations: separate ? isolateHistory.of('full') : undefined,
+    annotations: separate ? isolateHistory.of(separate === true ? 'full' : 'before') : undefined,
   });
 }
 
@@ -475,7 +494,7 @@ function undoInFormula(session: Editing, isRedo: boolean): void {
   const position = Math.min(...mf.selection.ranges[0]);
   session.reloading = true;
   const align = session.block && getSettings().alignAtEquals;
-  mf.value = editorValue(range.latex, range.display, align);
+  setFormulaValue(mf, editorValue(range.latex, range.display, align));
   session.fullSize = getSettings().fullSizeFractions;
   // As if opened afresh from the note: until changed again, the note's text
   // is left as it is (writing it anew would lose what there is to redo).
@@ -572,10 +591,18 @@ function placeCursorBeside(view: EditorView, range: MathRange, direction: Direct
  */
 function setFormulaMode(session: Editing, mode: VimMode, placeCursor = false): void {
   session.vim = mode;
-  session.pending.keys = '';
+  session.normal.clear();
+  session.normal.visual = undefined;
   showNormalCursor(session.mf, mode === 'normal');
   if (mode === 'normal' && placeCursor) placeVimCursor(session.mf, 'before');
   showFormulaMode(session.view, mode);
+}
+
+/** The formula's vim mode as the status line shows it. */
+function modeLabel(session: Editing): string | null {
+  const { visual } = session.normal;
+  if (session.vim === 'normal' && visual) return visual.lines ? 'visual line' : 'visual';
+  return session.vim ?? null;
 }
 
 /**
@@ -584,7 +611,7 @@ function setFormulaMode(session: Editing, mode: VimMode, placeCursor = false): v
  * there. A selection made with the mouse or Shift is left as it is.
  */
 function keepNormalCursor(session: Editing): void {
-  if (editing === session && session.vim === 'normal' && session.mf.selectionIsCollapsed) {
+  if (editing === session && session.vim === 'normal' && !session.normal.visual && session.mf.selectionIsCollapsed) {
     placeVimCursor(session.mf, 'caret');
   }
 }
@@ -659,7 +686,7 @@ function onNormalKey(session: Editing, event: KeyboardEvent): boolean {
   let action: NormalAction;
   session.busy = true;
   try {
-    action = normalModeKey(session.mf, event, session.pending);
+    action = normalModeKey(session.mf, event, session.normal, session.context);
   } finally {
     session.busy = false;
   }
@@ -669,13 +696,13 @@ function onNormalKey(session: Editing, event: KeyboardEvent): boolean {
   const { view } = session;
   switch (action.type) {
     case 'done':
+    case 'insert':
+      if (action.relined) session.linedUp = isLinedUp(session.mf);
       if (action.changed) {
         session.beforeNewLine = session.afterNewLine = undefined;
-        writeBack(session, true);
+        writeBack(session, action.type === 'insert' ? 'before' : true);
       }
-      break;
-    case 'insert':
-      setFormulaMode(session, 'insert');
+      if (action.type === 'insert') setFormulaMode(session, 'insert');
       break;
     case 'leave': {
       const range = rangeOfDom(view, session.dom);
@@ -695,7 +722,7 @@ function onNormalKey(session: Editing, event: KeyboardEvent): boolean {
       typeInText(view, action.keys);
       break;
   }
-  if (editing === session) showFormulaMode(view, session.vim ?? null, session.pending.keys);
+  if (editing === session) showFormulaMode(view, modeLabel(session), session.normal.typed);
   return true;
 }
 

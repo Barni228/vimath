@@ -280,8 +280,10 @@ main {
   background: var(--selection);
   border-radius: 3px;
 }
-/* Vim's normal-mode cursor in a formula: the symbol under it, selected */
-.cm-math-selection.vim-cursor > span {
+/* Vim's normal-mode cursor in a formula: the symbol under it, selected; in
+   visual mode, the symbol at the selection's moving end */
+.cm-math-selection.vim-cursor > span,
+.cm-math-selection > span.vim-head {
   background: var(--vim-cursor);
 }
 .cm-math-empty {

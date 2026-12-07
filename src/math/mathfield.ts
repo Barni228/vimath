@@ -163,6 +163,15 @@ export function isLinedUp(mf: MathfieldElement): boolean {
 }
 
 /**
+ * Sets the formula editor's value. Once a formula is lined up (`align`), the
+ * formula editor keeps it lined up whatever value it is given next, except
+ * `\\displaylines`, which it turns into one line when there is only one.
+ */
+export function setFormulaValue(mf: MathfieldElement, value: string): void {
+  mf.value = isLinedUp(mf) && !/^\\(?:begin\{align\}|displaylines)/.test(value) ? `\\displaylines{${value}}` : value;
+}
+
+/**
  * Turns a formula of one line into two lines lined up at `=`, split at the
  * caret, with the caret at the start of the second line.
  */

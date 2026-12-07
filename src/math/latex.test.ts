@@ -3,9 +3,13 @@ import {
   alignedAsGathered,
   formatDisplayLatex,
   formatInlineLatex,
+  formulaFromNote,
+  formulaLines,
   fullSizeFractions,
   gatheredAsAligned,
   joinLinedUpLines,
+  linesAsFormula,
+  linesAsStored,
   standardFractions,
   tidyLatex,
   toEditorLatex,
@@ -162,5 +166,39 @@ describe('formatDisplayLatex', () => {
   it('gives the same result when formatted twice', () => {
     const once = formatDisplayLatex('f(x)=\\begin{cases}1&x>0\\\\0&x\\le0\\end{cases}');
     expect(formatDisplayLatex(once)).toBe(once);
+  });
+});
+
+describe('formulaLines', () => {
+  it('takes the lines of a formula apart, without their line-up marks', () => {
+    expect(formulaLines('\\displaylines{x=1\\\\ \\\\ y=2}')).toEqual(['x=1', '', 'y=2']);
+    expect(formulaLines('\\begin{align}x & =1\\\\ & =2\\end{align}')).toEqual(['x=1', '=2']);
+    expect(formulaLines('\\begin{gathered}a\\\\\\frac{1}{2}\\end{gathered}')).toEqual(['a', '\\frac{1}{2}']);
+    expect(formulaLines('x^2+1')).toEqual(['x^2+1']);
+  });
+
+  it('leaves a table inside a line alone', () => {
+    expect(formulaLines('\\displaylines{A=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\\\b}')).toEqual([
+      'A=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}',
+      'b',
+    ]);
+  });
+
+  it('puts lines together again, lined up or not', () => {
+    expect(linesAsFormula(['a', 'b'], false)).toBe('\\displaylines{a\\\\b}');
+    expect(linesAsFormula(['x=1', '=2'], true)).toBe('\\begin{align}x&=1\\\\&=2\\end{align}');
+    expect(linesAsFormula(['a'], true)).toBe('a');
+    expect(linesAsFormula([], false)).toBe('');
+    expect(linesAsStored(['a', 'b'])).toBe('\\begin{gathered}a\\\\b\\end{gathered}');
+    expect(linesAsStored(['a'])).toBe('a');
+  });
+});
+
+describe('formulaFromNote', () => {
+  it('takes the LaTeX out of a formula copied from a note', () => {
+    expect(formulaFromNote('$x^2$')).toBe('x^2');
+    expect(formulaFromNote('$$\n\\frac{1}{2}\n$$\n')).toBe('\\frac{1}{2}');
+    expect(formulaFromNote('x+1')).toBe('x+1');
+    expect(formulaFromNote('$a$ and $b$')).toBe('$a$ and $b$');
   });
 });

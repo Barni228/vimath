@@ -29,6 +29,31 @@ export function setTextVimMode(view: EditorView, mode: VimMode): void {
   }
 }
 
+/** What a vim register holds: text, and whether it is whole lines. */
+export interface RegisterText {
+  text: string;
+  linewise: boolean;
+}
+
+/**
+ * Vim's register `name` (the unnamed one if none), shared by the text and
+ * formulas. The system clipboard (`+` and `*`) is never used for formulas.
+ */
+export function readRegister(name?: string): RegisterText | null {
+  const register = Vim.getRegisterController().getRegister(clipboardless(name));
+  const text = register.toString();
+  return text ? { text, linewise: register.linewise } : null;
+}
+
+/** Puts text in vim's registers, as yanking (`y`) or deleting (`d`, `c`) does. */
+export function writeRegister(name: string | undefined, operator: 'yank' | 'delete' | 'change', value: RegisterText): void {
+  Vim.getRegisterController().pushText(clipboardless(name), operator, value.text, value.linewise);
+}
+
+function clipboardless(name?: string): string | undefined {
+  return name === '+' || name === '*' ? undefined : name;
+}
+
 /** Hands keys to vim in the text, as if typed there. */
 export function typeInText(view: EditorView, keys: string[]): void {
   const cm = getCM(view);
@@ -40,7 +65,7 @@ export function typeInText(view: EditorView, keys: string[]): void {
  * Shows a formula's vim mode in the status line under the note, and the keys
  * typed so far of a command; with `mode` null, the text's own again.
  */
-export function showFormulaMode(view: EditorView, mode: VimMode | null, pending = ''): void {
+export function showFormulaMode(view: EditorView, mode: string | null, pending = ''): void {
   // The status line belongs to the vim extension, which keeps no API for it.
   const plugin = getCM(view)?.state.vimPlugin as
     | { statusButton?: HTMLElement; dom?: HTMLElement; updateStatus?: () => void }
