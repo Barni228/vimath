@@ -67,7 +67,7 @@ goes to the system clipboard.
 Notes are Markdown files, with formulas written as LaTeX between `$` signs,
 so they open in other notes apps too. They are saved in the browser, and
 **Download** saves a note as a `.md` file. Dropping `.md` files on the page
-opens them.
+opens them. vimath also comes as a [desktop app](#desktop-app).
 
 ## Running it
 
@@ -91,6 +91,66 @@ on each push and pull request.
 to `main`. To use it, set **Settings → Pages → Source** to **GitHub Actions**
 in the repository.
 
+## Desktop app
+
+vimath also comes as an app for macOS, Windows and Linux, built with
+[Tauri](https://tauri.app/): the same page in a window of its own, without a
+browser. There, a note can be a Markdown file, as in a text editor:
+
+- **Opening**: open a `.md` file with vimath from Finder or Explorer (it's
+  under **Open With**), drop it on the app's icon, or use **Open file…**
+  (⌘O). Each file is a note in the list, under its file name. To open them
+  all with a double-click on a Mac, choose vimath under **Get Info → Open
+  with**, then click **Change All**.
+- **Saving**: **Save** (⌘S, or `:w` in vim mode) saves the note to its file.
+  A note that isn't a file yet asks where to save it, and is that file from
+  then on. ⇧⌘S saves as another file.
+- **Unsaved changes** are kept in the app until saved, so quitting loses
+  nothing. The list marks them with •, and the window's title says
+  **Edited**.
+- **Closing**: **Close** takes a file off the list, asking first to save its
+  changes. The file stays where it is.
+- **Changes from other apps**: when you come back to vimath, it reads its
+  files again, except those you have changed too. A file that is gone leaves
+  the list.
+
+On Windows and Linux it's Ctrl instead of ⌘. Notes that aren't files are
+kept in the app, apart from a browser's. Files dropped on the window are
+added as copies, as in a browser: the app can't tell where they are.
+
+Download it from the repository's **Releases**. The apps aren't signed with a
+paid Apple or Microsoft certificate, so the system warns about them the first
+time. On a Mac, open the app once, then click **Open Anyway** in **System
+Settings → Privacy & Security**. On Windows, click **More info → Run
+anyway**.
+
+Making the app needs [Rust](https://rustup.rs/) as well, and on Linux some
+[system packages](https://tauri.app/start/prerequisites/):
+
+```sh
+npm run tauri dev    # the app, reloading as the code changes
+npm run tauri build  # the app and its installer, in src-tauri/target/release/bundle/
+```
+
+## Releasing a version
+
+The version is the one in `package.json`. **⚙** shows it, on the site and
+in the app. To release one, with everything committed:
+
+```sh
+npm version patch   # 0.1.0 → 0.1.1, for fixes
+npm version minor   # 0.1.0 → 0.2.0, for new features
+npm version major   # 0.1.0 → 1.0.0, for changes that break something
+git push --follow-tags
+```
+
+`npm version` sets the new version, commits it ("chore: release 0.1.1") and
+tags the commit `v0.1.1`. Pushing the tag runs
+`.github/workflows/desktop.yml`, which builds the installers for every system
+on GitHub and puts them on a draft release. Publish the draft under
+**Releases**. The push to `main` also publishes the site with the new
+version.
+
 ## How it works
 
 - [CodeMirror 6](https://codemirror.net/) edits the note's Markdown text.
@@ -110,3 +170,5 @@ in the repository.
 | `src/math/shortcuts.ts`       | What typing `sqrt`, `inf`, `lim`… turns into      |
 | `src/math/latex.ts`           | Tidies the formula editor's LaTeX before saving   |
 | `src/notes/store.ts`          | Saving notes in the browser                       |
+| `src/desktop.ts`              | The desktop app's files, dialogs and File menu    |
+| `src-tauri/`                  | The desktop app                                   |

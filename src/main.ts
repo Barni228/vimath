@@ -1,6 +1,21 @@
 import './style.css';
 import type { EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { Vim } from '@replit/codemirror-vim';
+import {
+  askToSave,
+  confirmAction,
+  desktop,
+  download,
+  onFilesOpened,
+  onMenu,
+  openFilesDialog,
+  readTextFile,
+  saveFileAs,
+  setWindowTitle,
+  showError,
+  writeTextFile,
+} from './desktop';
 import { createEditor, createNoteState, showSource } from './editor/editor';
 import { closeActiveMath, insertDisplayMath, insertInlineMath, redrawMath } from './editor/math-widgets';
 import { setVimMode } from './editor/vim';
@@ -8,7 +23,9 @@ import { renderLatex } from './math/mathfield';
 import { SHORTCUT_HELP } from './math/shortcuts';
 import {
   createNote,
+  fileName,
   getCurrentId,
+  isUnsaved,
   loadNotes,
   noteFileName,
   noteTitle,
@@ -20,12 +37,14 @@ import {
 import type { Note } from './notes/store';
 import { FONT_SIZES, getSettings, onSettingsChange, updateSettings } from './settings';
 import WELCOME_NOTE from './welcome.md?raw';
+import { version } from '../package.json';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const app = $('app');
 const noteList = $<HTMLUListElement>('note-list');
 const titleEl = $('note-title');
+const deleteButton = $('delete-note');
 const fileInput = $<HTMLInputElement>('file-input');
 const help = $<HTMLDialogElement>('help');
 const settingsDialog = $<HTMLDialogElement>('settings');
@@ -117,29 +136,50 @@ function openNote(note: Note): void {
   view.focus();
 }
 
-function addNote(content = ''): Note {
+/** A new note; with `path`, the note that file is, as just read or saved. */
+function addNote(content = '', path?: string): Note {
   const note = createNote(content);
+  if (path !== undefined) {
+    note.path = path;
+    note.saved = content;
+  }
   notes.push(note);
   putNote(note);
   return note;
 }
 
-function deleteCurrentNote(): void {
-  if (!confirm(`Delete “${plainTitle(current.content)}”? This can't be undone.`)) return;
+/** Takes a note off the list, and opens another if it was open. */
+function dropNote(note: Note): void {
+  removeNote(note.id);
+  states.delete(note.id);
+  notes = notes.filter((n) => n !== note);
+  if (note !== current) {
+    renderList();
+    return;
+  }
   closeActiveMath();
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  removeNote(current.id);
-  states.delete(current.id);
-  notes = notes.filter((n) => n.id !== current.id);
   const next = notes.length ? mostRecent(notes) : addNote();
-  current = next; // so openNote doesn't save the deleted note
+  current = next; // so openNote doesn't save the dropped note
   setCurrentId(next.id);
   view.setState(stateFor(next));
   showSource(view, sourceShown);
   setVimMode(view, getSettings().vimMode);
   renderTitle();
   renderList();
+}
+
+/** Deletes the open note, or closes it if it is a file: the file stays. */
+async function deleteCurrentNote(): Promise<void> {
+  const note = current;
+  if (note.path === undefined) {
+    if (!(await confirmAction(`Delete “${plainTitle(note.content)}”? This can't be undone.`, 'Delete'))) return;
+  } else if (isUnsaved(note)) {
+    const answer = await askToSave(fileName(note.path));
+    if (answer === 'cancel' || (answer === 'save' && !(await saveNote(note)))) return;
+  }
+  if (notes.includes(note)) dropNote(note);
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +207,14 @@ function showTitle(el: HTMLElement, title: string): void {
 
 function renderTitle(): void {
   showTitle(titleEl, noteTitle(current.content));
-  document.title = `${plainTitle(current.content)} – vimath`;
+  const { path } = current;
+  document.title =
+    path === undefined
+      ? `${plainTitle(current.content)} – vimath`
+      : `${fileName(path)}${isUnsaved(current) ? ' — Edited' : ''}`;
+  setWindowTitle(document.title);
+  deleteButton.textContent = path === undefined ? 'Delete' : 'Close';
+  deleteButton.title = path === undefined ? 'Delete this note' : 'Close this file (it stays on the disk)';
 }
 
 function renderList(): void {
@@ -176,9 +223,15 @@ function renderList(): void {
     ...sorted.map((note) => {
       const item = document.createElement('li');
       item.className = note.id === current.id ? 'current' : '';
+      item.classList.toggle('unsaved', isUnsaved(note));
       const title = document.createElement('span');
       title.className = 'title';
-      showTitle(title, noteTitle(note.content));
+      if (note.path === undefined) {
+        showTitle(title, noteTitle(note.content));
+      } else {
+        title.textContent = fileName(note.path);
+        item.title = note.path;
+      }
       const date = document.createElement('span');
       date.className = 'date';
       date.textContent = when(note.updated);
@@ -212,15 +265,7 @@ function renderHelp(): void {
 // ---------------------------------------------------------------------------
 // Files
 
-function download(): void {
-  const blob = new Blob([current.content], { type: 'text/markdown' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = noteFileName(current.content);
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
-
+/** Adds copies of files as notes: those opened or dropped in a browser. */
 async function importFiles(files: Iterable<File>): Promise<void> {
   let last: Note | undefined;
   for (const file of files) {
@@ -229,6 +274,105 @@ async function importFiles(files: Iterable<File>): Promise<void> {
   }
   if (last) openNote(last);
   renderList();
+}
+
+// In the desktop app, a note can be a file: one opened, or a note saved as
+// one. Its changes are kept in the app until saved to the file, like any
+// note's, so quitting loses nothing; the list and the window's title show
+// which have unsaved changes.
+
+/** Opens files as notes, or the notes they are already. */
+async function openFiles(paths: string[]): Promise<void> {
+  let last: Note | undefined;
+  for (const path of paths) {
+    const open = notes.find((n) => n.path === path);
+    if (open) {
+      if (await reloadFile(open)) last = open;
+      continue;
+    }
+    try {
+      last = addNote(await readTextFile(path), path);
+    } catch (error) {
+      await showError(String(error));
+    }
+  }
+  if (last) openNote(last);
+  renderList();
+}
+
+/**
+ * Reads a file again, for changes made to it by other apps, unless the note
+ * has changes of its own. Takes the note off the list if the file is gone,
+ * and returns false then.
+ */
+async function reloadFile(note: Note): Promise<boolean> {
+  if (note.path === undefined || isUnsaved(note)) return true;
+  let content: string;
+  try {
+    content = await readTextFile(note.path);
+  } catch {
+    if (notes.includes(note)) dropNote(note);
+    return false;
+  }
+  // Unless it changed while the file was read.
+  if (content === note.content || isUnsaved(note) || !notes.includes(note)) return true;
+  note.saved = content;
+  if (note === current) {
+    closeActiveMath();
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: content },
+      selection: { anchor: Math.min(view.state.selection.main.head, content.length) },
+    });
+  } else {
+    note.content = content;
+    note.updated = Date.now();
+    states.delete(note.id);
+    putNote(note);
+    renderList();
+  }
+  return true;
+}
+
+function reloadFiles(): void {
+  for (const note of [...notes]) void reloadFile(note);
+}
+
+/**
+ * Saves the note to its file, or as a new file, asking where, if it isn't
+ * one yet or `as` is true. Returns false if it wasn't saved.
+ */
+async function saveNote(note: Note, as = false): Promise<boolean> {
+  const { content } = note;
+  let path = note.path;
+  try {
+    if (path === undefined || as) {
+      path = (await saveFileAs(path === undefined ? noteFileName(content) : fileName(path), content)) ?? undefined;
+      if (path === undefined) return false;
+    } else {
+      await writeTextFile(path, content);
+    }
+  } catch (error) {
+    await showError(String(error));
+    return false;
+  }
+  if (!notes.includes(note)) return true;
+  // A note that was that file already has just been written over.
+  const replaced = notes.find((n) => n !== note && n.path === path);
+  if (replaced) dropNote(replaced);
+  note.path = path;
+  note.saved = content;
+  putNote(note);
+  if (note === current) renderTitle();
+  renderList();
+  return true;
+}
+
+/** The File menu's items, and their shortcuts, in the desktop app. */
+function runFileCommand(id: string): void {
+  if (id === 'new') openNote(addNote());
+  else if (id === 'open') void openFilesDialog().then(openFiles);
+  else if (id === 'save') void saveNote(current);
+  else if (id === 'save-as') void saveNote(current, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -245,13 +389,19 @@ $('toggle-sidebar').addEventListener('click', () => {
 });
 scrim.addEventListener('click', closeSidebar);
 $('new-note').addEventListener('click', () => openNote(addNote()));
-$('open-file').addEventListener('click', () => fileInput.click());
+$('open-file').addEventListener('click', () => (desktop ? runFileCommand('open') : fileInput.click()));
 fileInput.addEventListener('change', () => {
   if (fileInput.files) void importFiles(fileInput.files);
   fileInput.value = '';
 });
-$('download').addEventListener('click', download);
-$('delete-note').addEventListener('click', deleteCurrentNote);
+$('download').addEventListener('click', () =>
+  desktop ? runFileCommand('save') : download(noteFileName(current.content), current.content),
+);
+if (desktop) {
+  $('download').textContent = 'Save';
+  $('download').title = 'Save to its file, or as a file (⌘S)';
+}
+deleteButton.addEventListener('click', () => void deleteCurrentNote());
 $('show-help').addEventListener('click', () => help.showModal());
 $('show-settings').addEventListener('click', () => settingsDialog.showModal());
 for (const dialog of [help, settingsDialog, vimConfirm]) {
@@ -275,6 +425,10 @@ function showSettings(): void {
   vimInput.checked = vimMode;
   $('vim-help').hidden = !vimMode;
 }
+
+// The version released, as package.json has it (see "Releasing a version"
+// in the README); the desktop app's is the same.
+$('version').textContent = `vimath ${version}`;
 
 fontSizeInput.min = String(FONT_SIZES.min);
 fontSizeInput.max = String(FONT_SIZES.max);
@@ -365,7 +519,31 @@ document.addEventListener(
   { capture: true },
 );
 
-// Dropping Markdown files on the page opens them as notes.
+// The desktop app's File menu: ⌘S saves, ⇧⌘S saves as, ⌘O opens and ⌘N
+// makes a new note (Ctrl on Windows and Linux), also while editing a
+// formula. On a Mac, the page has these keys before the menu does.
+const FILE_SHORTCUTS: Record<string, string | undefined> = { s: 'save', 'shift+s': 'save-as', o: 'open', n: 'new' };
+if (desktop) {
+  const mac = navigator.userAgent.includes('Mac');
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.altKey || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
+      const command = FILE_SHORTCUTS[`${event.shiftKey ? 'shift+' : ''}${event.key.toLowerCase()}`];
+      if (!command) return;
+      event.preventDefault();
+      event.stopPropagation();
+      runFileCommand(command);
+    },
+    { capture: true },
+  );
+  onMenu(runFileCommand);
+}
+// Vim's :w saves too. In a browser, a note is saved as it changes anyway.
+Vim.defineEx('write', 'w', () => (desktop ? runFileCommand('save') : saveNow()));
+
+// Dropping Markdown files on the page adds copies of them as notes. (In the
+// desktop app, the page can't tell where a dropped file is, to open it.)
 window.addEventListener('dragover', (event) => event.preventDefault());
 window.addEventListener('drop', (event) => {
   event.preventDefault();
@@ -390,6 +568,14 @@ renderTitle();
 renderList();
 renderHelp();
 view.focus();
+
+if (desktop) {
+  $('file-help').hidden = false;
+  void onFilesOpened((paths) => void openFiles(paths));
+  // Files changed by other apps since the app last read them.
+  reloadFiles();
+  window.addEventListener('focus', reloadFiles);
+}
 
 // For poking at the editor from the browser console while developing.
 if (import.meta.env.DEV) Object.assign(window, { editorView: view });

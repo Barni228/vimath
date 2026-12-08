@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -20,10 +21,14 @@
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.3",
     "@replit/codemirror-vim": "^6.4.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
     "mathlive": "^0.111.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^22.20.7",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

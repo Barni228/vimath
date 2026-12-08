@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { noteFileName, noteTitle, plainTitle } from './store';
+import { createNote, fileName, isUnsaved, noteFileName, noteTitle, plainTitle } from './store';
 
 describe('noteTitle', () => {
   it('uses the first line of text without Markdown marks', () => {
@@ -30,5 +30,22 @@ describe('noteFileName', () => {
   it('makes a safe file name', () => {
     expect(noteFileName('# Ratio a/b: why?')).toBe('Ratio a b why.md');
     expect(noteFileName('')).toBe('Untitled.md');
+  });
+});
+
+describe('files', () => {
+  it('names a file by the end of its path', () => {
+    expect(fileName('/Users/me/Notes/limits.md')).toBe('limits.md');
+    expect(fileName('C:\\Users\\me\\Notes\\limits.md')).toBe('limits.md');
+  });
+
+  it('tells a file with unsaved changes', () => {
+    const note = createNote('x + 1');
+    expect(isUnsaved(note)).toBe(false); // not a file
+    note.path = '/notes/x.md';
+    note.saved = 'x + 1';
+    expect(isUnsaved(note)).toBe(false);
+    note.content = 'x + 2';
+    expect(isUnsaved(note)).toBe(true);
   });
 });

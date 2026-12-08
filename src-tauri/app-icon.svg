@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The favicon's ∑ on blue, inset as macOS app icons are. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#2f5bd3"/>
+  <text x="512" y="634" font-size="515" text-anchor="middle" fill="white" font-family="Times New Roman, serif">∑</text>
+</svg>

@@ -7,6 +7,10 @@ export interface Note {
   content: string;
   created: number;
   updated: number;
+  /** In the desktop app, the file the note is, if it is one. */
+  path?: string;
+  /** For a file, its content as last opened or saved, to tell unsaved changes. */
+  saved?: string;
 }
 
 const NOTES_KEY = 'vimath/notes';
@@ -20,7 +24,9 @@ function isNote(value: unknown): value is Note {
     typeof note.id === 'string' &&
     typeof note.content === 'string' &&
     typeof note.created === 'number' &&
-    typeof note.updated === 'number'
+    typeof note.updated === 'number' &&
+    (note.path === undefined || typeof note.path === 'string') &&
+    (note.saved === undefined || typeof note.saved === 'string')
   );
 }
 
@@ -119,4 +125,14 @@ export function noteFileName(content: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   return `${title || 'Untitled'}.md`;
+}
+
+/** The name of the file at `path`, as `limits.md`. */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+
+/** Whether the note is a file with changes not saved to it. */
+export function isUnsaved(note: Note): boolean {
+  return note.path !== undefined && note.content !== note.saved;
 }

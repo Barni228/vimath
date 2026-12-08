@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the note's window may ask of the system",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-set-title", "dialog:allow-message"]
+}

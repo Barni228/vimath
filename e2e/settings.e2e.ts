@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, openNote, test } from './helpers';
 
@@ -82,4 +83,10 @@ test.describe('vim needs a physical keyboard', () => {
       await expect(question(page).locator('.touch-only')).toBeVisible();
     });
   });
+});
+
+test('the settings show the version', async ({ page }) => {
+  await openSettings(page);
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+  await expect(page.locator('#version')).toHaveText(`vimath ${version}`);
 });
