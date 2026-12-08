@@ -22,6 +22,11 @@ concurrency:
 
 jobs:
   build:
+    # `npm version` commits "chore: release <version>" and tags that commit,
+    # so the tag's run builds it: don't build it again for main.
+    if: >-
+      github.ref_type == 'tag' ||
+      !startsWith(github.event.head_commit.message, 'chore: release ')
     strategy:
       fail-fast: false
       matrix:
