@@ -118,7 +118,9 @@ On Windows and Linux it's Ctrl instead of ⌘. Notes that aren't files are
 kept in the app, apart from a browser's. Files dropped on the window are
 added as copies, as in a browser: the app can't tell where they are.
 
-Download it from the repository's **Releases**. The apps aren't signed with a
+Download it from the repository's **Releases**. Every push to `main` builds
+the installers too: they're under **Artifacts** on the run of the **Desktop
+app** workflow in the **Actions** tab. The apps aren't signed with a
 paid Apple or Microsoft certificate, so the system warns about them the first
 time. On a Mac, open the app once, then click **Open Anyway** in **System
 Settings → Privacy & Security**. On Windows, click **More info → Run

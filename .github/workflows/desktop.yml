@@ -1,17 +1,24 @@
 name: Desktop app
 
-# Builds the desktop app for macOS, Windows and Linux, and puts the
-# installers on a draft GitHub release, v<version from package.json>. Runs
-# when such a tag is pushed, or by hand from the Actions tab. Publish the
-# draft to make the downloads public.
+# Builds the desktop app for macOS, Windows and Linux. On a push to main,
+# or a run by hand from the Actions tab, the installers are kept on the
+# run's page under Artifacts. A pushed v* tag instead puts them on a draft
+# GitHub release, v<version from package.json>: publish the draft to make
+# the downloads public.
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# A new push to main stops the build still running for the one before.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -51,8 +58,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__
+          # No tag name, no release: the installers go to Artifacts instead.
+          tagName: ${{ github.ref_type == 'tag' && 'v__VERSION__' || '' }}
           releaseName: vimath v__VERSION__
           releaseBody: Download the installer for your system below.
           releaseDraft: true
+          uploadWorkflowArtifacts: ${{ github.ref_type != 'tag' }}
           args: ${{ matrix.args }}
