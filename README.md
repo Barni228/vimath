@@ -11,7 +11,8 @@ Click a formula, or move into it with the arrow keys, to change it. The
 **?** button lists every shortcut, and **⚙** has the settings: text size,
 lining up the lines of a formula at their `=` signs, full-size fractions,
 and vim mode. **</>** (or ⌘E) shows the note's source, its Markdown and
-LaTeX as text, to read or edit.
+LaTeX as text, to read or edit. **☰** (or ⌘\\) hides the list of notes, for
+more room, and shows it again.
 
 In vim mode, formulas have a normal mode too. Esc in a formula switches to
 it, and Esc again goes back to the text. `h`, `j`, `k` and `l` move into and
@@ -110,6 +111,13 @@ browser. There, a note can be a Markdown file, as in a text editor:
   **Edited**.
 - **Closing**: **Close** takes a file off the list, asking first to save its
   changes. The file stays where it is.
+- **Where it is**: the file's path is shown above the note, after its title.
+- **Right-clicking** a file in the list, or its path above the note, gives a
+  menu: **Save**, **Save As…**, **Rename…** (in its folder, keeping its
+  extension), **Reveal in Finder** (**Show in Explorer** on Windows),
+  **Copy Path**, **Close** and **Move to Trash** (to the Recycle Bin on
+  Windows), which asks first. For a note that isn't a file, it has
+  **Save As…** and **Delete**.
 - **Changes from other apps**: when you come back to vimath, it reads its
   files again, except those you have changed too. A file that is gone leaves
   the list.

@@ -5,15 +5,23 @@ import { Vim } from '@replit/codemirror-vim';
 import {
   askToSave,
   confirmAction,
+  copyText,
   desktop,
   download,
+  homeFolder,
   onFilesOpened,
   onMenu,
   openFilesDialog,
   readTextFile,
+  renameFile,
+  REVEAL_FILE,
+  revealFile,
   saveFileAs,
   setWindowTitle,
+  showContextMenu,
   showError,
+  TRASH,
+  trashFile,
   writeTextFile,
 } from './desktop';
 import { createEditor, createNoteState, showSource } from './editor/editor';
@@ -44,6 +52,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const app = $('app');
 const noteList = $<HTMLUListElement>('note-list');
 const titleEl = $('note-title');
+const pathEl = $('note-path');
 const deleteButton = $('delete-note');
 const fileInput = $<HTMLInputElement>('file-input');
 const help = $<HTMLDialogElement>('help');
@@ -54,6 +63,9 @@ const alignInput = $<HTMLInputElement>('align-equals');
 const fullSizeInput = $<HTMLInputElement>('full-size-fractions');
 const vimInput = $<HTMLInputElement>('vim-mode');
 const vimConfirm = $<HTMLDialogElement>('vim-confirm');
+const renameDialog = $<HTMLDialogElement>('rename');
+const renameInput = $<HTMLInputElement>('rename-name');
+const renameExtension = $('rename-extension');
 const scrim = $('scrim');
 
 // ---------------------------------------------------------------------------
@@ -170,9 +182,8 @@ function dropNote(note: Note): void {
   renderList();
 }
 
-/** Deletes the open note, or closes it if it is a file: the file stays. */
-async function deleteCurrentNote(): Promise<void> {
-  const note = current;
+/** Deletes a note, or closes it if it is a file: the file stays. */
+async function closeNote(note: Note): Promise<void> {
   if (note.path === undefined) {
     if (!(await confirmAction(`Delete “${plainTitle(note.content)}”? This can't be undone.`, 'Delete'))) return;
   } else if (isUnsaved(note)) {
@@ -180,6 +191,21 @@ async function deleteCurrentNote(): Promise<void> {
     if (answer === 'cancel' || (answer === 'save' && !(await saveNote(note)))) return;
   }
   if (notes.includes(note)) dropNote(note);
+}
+
+/** Moves a note's file to the Trash, asking first, and takes it off the list. */
+async function trashNote(note: Note): Promise<void> {
+  const { path } = note;
+  if (path === undefined) return;
+  const lost = isUnsaved(note) ? ' Its unsaved changes will be lost.' : '';
+  if (!(await confirmAction(`Move “${fileName(path)}” to the ${TRASH}?${lost}`, `Move to ${TRASH}`))) return;
+  try {
+    await trashFile(path);
+  } catch (error) {
+    await showError(String(error));
+    return;
+  }
+  if (notes.includes(note) && note.path === path) dropNote(note);
 }
 
 // ---------------------------------------------------------------------------
@@ -205,9 +231,23 @@ function showTitle(el: HTMLElement, title: string): void {
   );
 }
 
+// The user's home folder, shown as ~ in a file's path (on a Mac and Linux).
+let home: string | null = null;
+
+function shownPath(path: string): string {
+  return home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
 function renderTitle(): void {
   showTitle(titleEl, noteTitle(current.content));
   const { path } = current;
+  // A file's path, after its title: its folder, cut short where there isn't
+  // room, then the file's name.
+  const [, folder = '', name = ''] = /^(.*[\\/])?(.*)$/.exec(path === undefined ? '' : shownPath(path)) ?? [];
+  pathEl.hidden = path === undefined;
+  pathEl.querySelector('bdi')!.textContent = folder;
+  pathEl.querySelector('.file')!.textContent = name;
+  pathEl.title = path ?? '';
   document.title =
     path === undefined
       ? `${plainTitle(current.content)} – vimath`
@@ -237,6 +277,7 @@ function renderList(): void {
       date.textContent = when(note.updated);
       item.append(title, date);
       item.addEventListener('click', () => openNote(note));
+      item.addEventListener('contextmenu', (event) => showNoteMenu(event, note, item));
       return item;
     }),
   );
@@ -367,6 +408,81 @@ async function saveNote(note: Note, as = false): Promise<boolean> {
   return true;
 }
 
+/**
+ * The menu a right click on a note gives in the desktop app, in the list or
+ * on the file's path above the note. `target` is marked while it is shown.
+ */
+function showNoteMenu(event: MouseEvent, note: Note, target: HTMLElement): void {
+  if (!desktop) return; // the browser's own menu
+  event.preventDefault();
+  const failed = (error: unknown) => void showError(String(error));
+  const withPath = (act: (path: string) => Promise<unknown>) => () => {
+    if (note.path !== undefined) act(note.path).catch(failed);
+  };
+  const choices =
+    note.path === undefined
+      ? [
+          { text: 'Save As…', action: () => void saveNote(note, true) },
+          null,
+          { text: 'Delete', action: () => void closeNote(note) },
+        ]
+      : [
+          { text: 'Save', enabled: isUnsaved(note), action: () => void saveNote(note) },
+          { text: 'Save As…', action: () => void saveNote(note, true) },
+          null,
+          { text: 'Rename…', action: () => askToRename(note) },
+          { text: REVEAL_FILE, action: withPath(revealFile) },
+          { text: 'Copy Path', action: withPath(copyText) },
+          null,
+          { text: 'Close', action: () => void closeNote(note) },
+          { text: `Move to ${TRASH}`, action: () => void trashNote(note) },
+        ];
+  target.classList.add('menu-open');
+  showContextMenu(choices)
+    .catch(failed)
+    .finally(() => target.classList.remove('menu-open'));
+}
+
+// Renaming a file: its name is asked for without its extension, which stays.
+
+let renaming: Note | undefined;
+
+function askToRename(note: Note): void {
+  if (note.path === undefined || !notes.includes(note)) return;
+  const name = fileName(note.path);
+  const dot = name.lastIndexOf('.');
+  renaming = note;
+  renameInput.value = dot > 0 ? name.slice(0, dot) : name;
+  renameExtension.textContent = dot > 0 ? name.slice(dot) : '';
+  renameDialog.returnValue = '';
+  renameDialog.showModal();
+  renameInput.select();
+}
+
+renameDialog.addEventListener('close', () => {
+  const note = renaming;
+  renaming = undefined;
+  const base = renameInput.value.trim();
+  const name = base + renameExtension.textContent;
+  if (renameDialog.returnValue !== 'rename' || !note?.path || !base || name === fileName(note.path)) return;
+  void renameNote(note, note.path, name);
+});
+
+async function renameNote(note: Note, from: string, name: string): Promise<void> {
+  let path: string;
+  try {
+    path = await renameFile(from, name);
+  } catch (error) {
+    await showError(String(error));
+    return;
+  }
+  if (!notes.includes(note) || note.path !== from) return;
+  note.path = path;
+  putNote(note);
+  if (note === current) renderTitle();
+  renderList();
+}
+
 /** The File menu's items, and their shortcuts, in the desktop app. */
 function runFileCommand(id: string): void {
   if (id === 'new') openNote(addNote());
@@ -378,16 +494,58 @@ function runFileCommand(id: string): void {
 // ---------------------------------------------------------------------------
 // Wiring
 
-function closeSidebar(): void {
-  app.classList.remove('sidebar-open');
-  scrim.hidden = true;
+// The list of notes. ☰ and ⌘\ hide it, for more room for the note, or show
+// it again (kept for next time). On a small screen, it is hidden anyway, and
+// they slide it over the note instead.
+const smallScreen = window.matchMedia('(max-width: 760px)');
+const sidebarButton = $('toggle-sidebar');
+
+function sidebarShown(): boolean {
+  return smallScreen.matches ? app.classList.contains('sidebar-open') : !getSettings().sidebarHidden;
 }
 
-$('toggle-sidebar').addEventListener('click', () => {
-  const open = app.classList.toggle('sidebar-open');
+function renderSidebarButton(): void {
+  const shown = sidebarShown();
+  sidebarButton.title = `${shown ? 'Hide' : 'Show'} the notes (⌘\\)`;
+  sidebarButton.setAttribute('aria-expanded', String(shown));
+}
+
+function setSidebarOpen(open: boolean): void {
+  app.classList.toggle('sidebar-open', open);
   scrim.hidden = !open;
+  renderSidebarButton();
+}
+
+function closeSidebar(): void {
+  setSidebarOpen(false);
+}
+
+function toggleSidebar(): void {
+  if (smallScreen.matches) setSidebarOpen(!sidebarShown());
+  else updateSettings({ sidebarHidden: sidebarShown() });
+}
+
+// On a big screen, the note keeps its cursor (as with the formula buttons).
+sidebarButton.addEventListener('mousedown', (event) => {
+  if (!smallScreen.matches) event.preventDefault();
 });
+sidebarButton.addEventListener('click', toggleSidebar);
+smallScreen.addEventListener('change', closeSidebar);
 scrim.addEventListener('click', closeSidebar);
+// ⌘\ (Ctrl+\) from anywhere, also while editing a formula. The key is
+// told by where it is too, for keyboards where it types another character.
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== '\\' && event.code !== 'Backslash') return;
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleSidebar();
+  },
+  { capture: true },
+);
+pathEl.addEventListener('contextmenu', (event) => showNoteMenu(event, current, pathEl));
 $('new-note').addEventListener('click', () => openNote(addNote()));
 $('open-file').addEventListener('click', () => (desktop ? runFileCommand('open') : fileInput.click()));
 fileInput.addEventListener('change', () => {
@@ -401,10 +559,10 @@ if (desktop) {
   $('download').textContent = 'Save';
   $('download').title = 'Save to its file, or as a file (⌘S)';
 }
-deleteButton.addEventListener('click', () => void deleteCurrentNote());
+deleteButton.addEventListener('click', () => void closeNote(current));
 $('show-help').addEventListener('click', () => help.showModal());
 $('show-settings').addEventListener('click', () => settingsDialog.showModal());
-for (const dialog of [help, settingsDialog, vimConfirm]) {
+for (const dialog of [help, settingsDialog, vimConfirm, renameDialog]) {
   dialog.querySelector('.close-dialog')?.addEventListener('click', () => dialog.close());
   // A click on the dimmed page around the dialog closes it.
   dialog.addEventListener('click', (event) => {
@@ -416,8 +574,10 @@ for (const dialog of [help, settingsDialog, vimConfirm]) {
 // Settings
 
 function showSettings(): void {
-  const { fontSize, alignAtEquals, fullSizeFractions, vimMode } = getSettings();
+  const { fontSize, alignAtEquals, fullSizeFractions, vimMode, sidebarHidden } = getSettings();
   document.documentElement.style.setProperty('--note-font-size', `${fontSize}px`);
+  app.classList.toggle('sidebar-hidden', sidebarHidden);
+  renderSidebarButton();
   fontSizeInput.value = String(fontSize);
   fontSizeValue.textContent = `${fontSize} px`;
   alignInput.checked = alignAtEquals;
@@ -571,6 +731,10 @@ view.focus();
 
 if (desktop) {
   $('file-help').hidden = false;
+  void homeFolder().then((folder) => {
+    home = folder?.replace(/[\\/]+$/, '') || null;
+    renderTitle();
+  });
   void onFilesOpened((paths) => void openFiles(paths));
   // Files changed by other apps since the app last read them.
   reloadFiles();

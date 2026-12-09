@@ -23,8 +23,9 @@
       <div id="scrim" hidden></div>
       <main>
         <header id="toolbar">
-          <button id="toggle-sidebar" class="icon" aria-label="Show notes" title="Notes">☰</button>
+          <button id="toggle-sidebar" class="icon" aria-label="Notes" aria-controls="sidebar" title="Hide the notes (⌘\)">☰</button>
           <span id="note-title"></span>
+          <span id="note-path" hidden><span class="folder"><bdi></bdi></span><span class="file"></span></span>
           <span class="spacer"></span>
           <button id="add-inline" class="icon math-button" title="Formula ($)" aria-label="Insert formula">𝑥²</button>
           <button id="add-display" class="icon math-button" title="Formula on its own line ($$)" aria-label="Insert formula on its own line">∫</button>
@@ -57,6 +58,7 @@
         <dt><kbd>\</kbd> <kbd>$</kbd></dt><dd>A dollar sign</dd>
         <dt><kbd>Ctrl/⌘</kbd> <kbd>M</kbd></dt><dd>Formula (around the selection, if any)</dd>
         <dt><kbd>Ctrl/⌘</kbd> <kbd>E</kbd></dt><dd>Show the note's source (Markdown and LaTeX), or its formulas again</dd>
+        <dt><kbd>Ctrl/⌘</kbd> <kbd>\</kbd></dt><dd>Hide the list of notes, or show it again</dd>
         <dt><kbd>#</kbd> <kbd>Space</kbd></dt><dd>Heading; <code>- </code> starts a list, <code>**bold**</code>, <code>*italic*</code></dd>
       </dl>
       <div id="file-help" hidden>
@@ -66,6 +68,7 @@
           <dt><kbd>Shift</kbd> <kbd>Ctrl/⌘</kbd> <kbd>S</kbd></dt><dd>Save as another file</dd>
           <dt><kbd>Ctrl/⌘</kbd> <kbd>O</kbd></dt><dd>Open files</dd>
           <dt><kbd>Ctrl/⌘</kbd> <kbd>N</kbd></dt><dd>New note</dd>
+          <dt>Right click</dt><dd>On a note in the list, or on the file's path at the top: save, rename, show the file in Finder or Explorer, copy its path, close, move to the Trash</dd>
         </dl>
       </div>
       <div id="vim-help" hidden>
@@ -139,6 +142,20 @@
         <div class="dialog-buttons">
           <button value="cancel" autofocus>Cancel</button>
           <button value="on" class="primary">Turn on vim mode</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="rename" aria-labelledby="rename-title">
+      <form method="dialog">
+        <h2 id="rename-title">Rename file</h2>
+        <div class="rename-field">
+          <input id="rename-name" type="text" aria-label="New name" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <span id="rename-extension"></span>
+        </div>
+        <div class="dialog-buttons">
+          <button type="button" class="close-dialog">Cancel</button>
+          <button value="rename" class="primary">Rename</button>
         </div>
       </form>
     </dialog>

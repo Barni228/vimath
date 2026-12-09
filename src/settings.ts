@@ -12,6 +12,8 @@ export interface Settings {
   fullSizeFractions: boolean;
   /** Vim's keys for moving and editing, in the text and in formulas. */
   vimMode: boolean;
+  /** The list of notes put away, for more room for the note (⌘\). */
+  sidebarHidden: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -19,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alignAtEquals: false,
   fullSizeFractions: false,
   vimMode: false,
+  sidebarHidden: false,
 };
 export const FONT_SIZES = { min: 13, max: 28 };
 
@@ -34,6 +37,7 @@ function load(): Settings {
       alignAtEquals: saved.alignAtEquals === true,
       fullSizeFractions: saved.fullSizeFractions === true,
       vimMode: saved.vimMode === true,
+      sidebarHidden: saved.sidebarHidden === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

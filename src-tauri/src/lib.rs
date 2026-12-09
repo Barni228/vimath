@@ -95,6 +95,73 @@ async fn save_file_as(app: AppHandle, file_name: String, content: String) -> Res
     Ok(full_path(Path::new(&*path)))
 }
 
+/// Whether `a` and `b` are the same file, as `limits.md` and `Limits.md` are
+/// on a disk that ignores case.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((a.metadata(), b.metadata()), (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let full = |p: &Path| full_path(p).map(|p| p.to_lowercase());
+        full(a).is_some() && full(a) == full(b)
+    }
+}
+
+/// Renames the file at `path` to `name`, in the same folder, and returns its
+/// new path. Doesn't replace a file of that name.
+#[tauri::command]
+async fn rename_file(path: String, name: String) -> Result<String, String> {
+    let from = text_file(&path)?;
+    let invalid = || format!("“{name}” can't be the name of a file");
+    if name.trim().is_empty() || name.contains(['/', '\\']) {
+        return Err(invalid());
+    }
+    let to = from.with_file_name(&name);
+    text_file(to.to_str().ok_or_else(invalid)?)?;
+    if to.exists() && !same_file(from, &to) {
+        return Err(format!("There is already a file named “{name}” in that folder"));
+    }
+    std::fs::rename(from, &to).map_err(|e| format!("Couldn't rename {}: {e}", from.display()))?;
+    full_path(&to).ok_or_else(|| format!("Couldn't rename {}", from.display()))
+}
+
+/// Shows the file in Finder or Explorer, selected.
+#[tauri::command]
+async fn reveal_file(path: String) -> Result<(), String> {
+    let path = text_file(&path)?.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || tauri_plugin_opener::reveal_item_in_dir(path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Moves the file to the Trash (the Recycle Bin on Windows).
+#[tauri::command]
+async fn trash_file(path: String) -> Result<(), String> {
+    let path = text_file(&path)?.to_path_buf();
+    let failed = |e: String| format!("Couldn't move {} to the Trash: {e}", path.display());
+    #[allow(unused_mut)]
+    let mut trash = trash::TrashContext::default();
+    // On a Mac, without asking Finder to do it, for which macOS would ask
+    // the user to let vimath control Finder.
+    #[cfg(target_os = "macos")]
+    trash::macos::TrashContextExtMacos::set_delete_method(&mut trash, trash::macos::DeleteMethod::NsFileManager);
+    let file = path.clone();
+    tauri::async_runtime::spawn_blocking(move || trash.delete(file))
+        .await
+        .map_err(|e| failed(e.to_string()))?
+        .map_err(|e| failed(e.to_string()))
+}
+
+#[tauri::command]
+async fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
 /// Tauri's menu, with a File menu like a text editor's. Its items' shortcuts
 /// reach the page first, which handles them too.
 #[cfg(target_os = "macos")]
@@ -133,6 +200,7 @@ pub fn run() {
 
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(OpenedFiles::default())
         .setup(|app| {
             // Files to open given when the app starts (on macOS, they come
@@ -146,6 +214,10 @@ pub fn run() {
             read_text_file,
             write_text_file,
             save_file_as,
+            rename_file,
+            reveal_file,
+            trash_file,
+            copy_text,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting vimath")
@@ -173,6 +245,19 @@ mod tests {
     }
 
     #[test]
+    fn trashes_only_markdown_and_text_files() {
+        let dir = std::env::temp_dir().join("vimath-test-trash");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("script.sh");
+        std::fs::write(&script, "x").unwrap();
+        let trash = |path: &Path| tauri::async_runtime::block_on(trash_file(path.to_string_lossy().into_owned()));
+        assert!(trash(&script).is_err());
+        assert!(script.exists());
+        assert!(trash(&dir.join("missing.md")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn full_paths_of_files_only() {
         let dir = std::env::temp_dir().join("vimath-test-full-path");
         std::fs::create_dir_all(&dir).unwrap();
@@ -183,6 +268,32 @@ mod tests {
         assert!(full_path(&file).unwrap().ends_with("note.md"));
         assert_eq!(full_path(&dir), None);
         assert_eq!(full_path(&dir.join("missing.md")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn renaming_keeps_other_files() {
+        let dir = std::env::temp_dir().join("vimath-test-rename");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        let rename = |from: &str, to: &str| tauri::async_runtime::block_on(rename_file(path(from), to.into()));
+        std::fs::write(dir.join("limits.md"), "limits").unwrap();
+        std::fs::write(dir.join("sums.md"), "sums").unwrap();
+
+        let renamed = rename("limits.md", "Limits of functions.md").unwrap();
+        assert!(renamed.ends_with("Limits of functions.md"));
+        assert_eq!(std::fs::read_to_string(&renamed).unwrap(), "limits");
+        assert!(!dir.join("limits.md").exists());
+
+        assert!(rename("sums.md", "Limits of functions.md").is_err());
+        assert_eq!(std::fs::read_to_string(&renamed).unwrap(), "limits");
+        assert!(rename("sums.md", "sums.sh").is_err());
+        assert!(rename("sums.md", "../sums.md").is_err());
+        assert!(rename("sums.md", " ").is_err());
+        assert!(rename("missing.md", "found.md").is_err());
+        // Only a change of case: the same file, on a disk that ignores case.
+        assert!(rename("sums.md", "Sums.md").unwrap().ends_with("Sums.md"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

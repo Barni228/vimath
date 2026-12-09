@@ -135,6 +135,10 @@ button.icon {
 #note-list li.current {
   background: var(--selection);
 }
+/* The note a right-click menu is for, while it is shown */
+#note-list li.menu-open {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
 /* A file with changes not saved to it */
 #note-list li.unsaved .title::after {
   content: ' •';
@@ -185,8 +189,40 @@ main {
   white-space: nowrap;
   min-width: 0;
 }
-#toggle-sidebar {
+/* A file's path, after the note's title. Where there isn't room, its folder
+   is cut short at the start, from the top folder down, and the file's name
+   stays: the folder is written right to left, with the path in it still left
+   to right. */
+#note-path {
+  /* As narrow as the file's name, at the least */
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  flex-shrink: 4;
+  margin-left: 0.3rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+#note-path[hidden] {
   display: none;
+}
+#note-path .folder {
+  direction: rtl;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#note-path bdi {
+  direction: ltr;
+}
+#note-path.menu-open {
+  color: var(--text);
+}
+
+/* The list of notes, hidden with ☰ or ⌘\ */
+@media (min-width: 761px) {
+  #app.sidebar-hidden #sidebar {
+    display: none;
+  }
 }
 
 #editor {
@@ -215,8 +251,8 @@ main {
     z-index: 10;
     background: rgba(0, 0, 0, 0.3);
   }
-  #toggle-sidebar {
-    display: inline-block;
+  #note-path {
+    display: none;
   }
   #download,
   #delete-note,
@@ -497,6 +533,38 @@ dialog code {
   gap: 0.5rem;
   margin-top: 1.2rem;
 }
+/* Renaming a file */
+#rename {
+  width: min(26rem, calc(100vw - 2rem));
+}
+#rename h2 {
+  margin: 0 0 0.9rem;
+  font-size: 1.1rem;
+}
+.rename-field {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3rem;
+}
+#rename-name {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.4rem 0.6rem;
+  outline: none;
+}
+#rename-name:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--editing-ring);
+}
+#rename-extension {
+  color: var(--muted);
+}
+
 #font-size-value {
   min-width: 3.2rem;
   text-align: right;

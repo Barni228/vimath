@@ -1,10 +1,12 @@
 // The desktop app (src-tauri/) runs this same page in a window of its own,
 // where a note can be a Markdown file. There, a few things go through the
 // system instead of the browser: files, asking before deleting or closing a
-// note, the window's title, and the File menu.
+// note, the window's title, the File menu and right-click menus.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { Menu } from '@tauri-apps/api/menu';
+import { homeDir } from '@tauri-apps/api/path';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirm as confirmDialog, message } from '@tauri-apps/plugin-dialog';
 
@@ -48,6 +50,55 @@ export const writeTextFile = (path: string, content: string) => invoke<void>('wr
 /** Asks where to save, then saves there. Gives the file's path, or null if cancelled. */
 export const saveFileAs = (fileName: string, content: string) =>
   invoke<string | null>('save_file_as', { fileName, content });
+
+/** Renames a file to `name`, in its folder, and gives its new path. */
+export const renameFile = (path: string, name: string) => invoke<string>('rename_file', { path, name });
+
+/** Shows the file in Finder or Explorer. */
+export const revealFile = (path: string) => invoke<void>('reveal_file', { path });
+
+/** Moves the file to the Trash, or the Recycle Bin. */
+export const trashFile = (path: string) => invoke<void>('trash_file', { path });
+
+/** What the Trash is called on this system. */
+export const TRASH = navigator.userAgent.includes('Windows') ? 'Recycle Bin' : 'Trash';
+
+export const copyText = (text: string) => invoke<void>('copy_text', { text });
+
+/** What showing a file in Finder or Explorer is called on this system. */
+export const REVEAL_FILE = navigator.userAgent.includes('Mac')
+  ? 'Reveal in Finder'
+  : navigator.userAgent.includes('Windows')
+    ? 'Show in Explorer'
+    : 'Show in Folder';
+
+/** The user's home folder, or null if it can't be told. */
+export async function homeFolder(): Promise<string | null> {
+  try {
+    return await homeDir();
+  } catch {
+    return null;
+  }
+}
+
+/** An item of a right-click menu; null is a line between items. */
+export type MenuChoice = { text: string; action: () => void; enabled?: boolean } | null;
+
+let lastMenu: Menu | undefined;
+
+/**
+ * Shows a menu of `choices` at the mouse, as a right click does. Resolves
+ * once it is closed (on Linux, once it is shown).
+ */
+export async function showContextMenu(choices: MenuChoice[]): Promise<void> {
+  void lastMenu?.close();
+  lastMenu = await Menu.new({
+    items: choices.map((choice) =>
+      choice ? { text: choice.text, enabled: choice.enabled ?? true, action: choice.action } : { item: 'Separator' },
+    ),
+  });
+  await lastMenu.popup();
+}
 
 /**
  * Calls `open` with the files the system asks the app to open: from Finder or
